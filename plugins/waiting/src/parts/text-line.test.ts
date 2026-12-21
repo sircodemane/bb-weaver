@@ -16,20 +16,57 @@ describe("textLine", () => {
     expect(textLine(commandApproval("npm test -- --watch"))).toBe("npm test -- --watch");
   });
 
-  it("is the tool name of an approval for a tool", () => {
-    expect(textLine(permissionApproval("WebFetch"))).toBe("WebFetch");
+  describe("an approval for a tool", () => {
+    it("is the tool name, then bb's title of the tool call", () => {
+      const toolCall = { label: "Searching files", title: "ExitPlanMode" };
+
+      expect(textLine(permissionApproval("Grep"), toolCall)).toBe("Grep  ExitPlanMode");
+    });
+
+    it("is the tool name only when the list finds no tool call, or it has no title", () => {
+      expect(textLine(permissionApproval("WebFetch"))).toBe("WebFetch");
+      expect(textLine(permissionApproval("WebFetch"), { label: "Fetching", title: null })).toBe(
+        "WebFetch",
+      );
+    });
+
+    it('uses "Permissions" as the tool name when bb gives none', () => {
+      expect(textLine(permissionApproval(null))).toBe("Permissions");
+      expect(textLine(permissionApproval(null), { label: "Reading", title: "notes.md" })).toBe(
+        "Permissions  notes.md",
+      );
+    });
+
+    it("uses the own presentation of a tool use (the ACP bridge)", () => {
+      expect(textLine(toolUseApproval("fetch", { title: "https://getbb.app" }))).toBe(
+        "fetch  https://getbb.app",
+      );
+      expect(textLine(toolUseApproval("fetch"))).toBe("fetch");
+    });
   });
 
-  it('is "Permissions" when bb gives no tool name', () => {
-    expect(textLine(permissionApproval(null))).toBe("Permissions");
+  describe("an approval for a file change", () => {
+    it("is bb's label, then bb's title of the tool call", () => {
+      const toolCall = { label: "Writing file", title: "D:\\projects\\notes.md" };
+
+      expect(textLine(fileChangeApproval(), toolCall)).toBe("Writing file  D:\\projects\\notes.md");
+    });
+
+    it("is the label only when the tool call has no title", () => {
+      expect(textLine(fileChangeApproval(), { label: "Writing file", title: null })).toBe(
+        "Writing file",
+      );
+    });
+
+    it('is "Edit files" when the list finds no tool call', () => {
+      expect(textLine(fileChangeApproval())).toBe("Edit files");
+    });
   });
 
-  it("is the tool of an approval for a tool use (the ACP bridge)", () => {
-    expect(textLine(toolUseApproval("fetch"))).toBe("fetch");
-  });
+  it("cuts the title of a tool call at its first line break", () => {
+    const toolCall = { label: "Searching files", title: "TODO\nFIXME" };
 
-  it('is "Edit files" for an approval for a file change', () => {
-    expect(textLine(fileChangeApproval())).toBe("Edit files");
+    expect(textLine(permissionApproval("Grep"), toolCall)).toBe("Grep  TODO…");
   });
 
   it("is the first line of a plan, cut with …", () => {

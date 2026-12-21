@@ -1,4 +1,4 @@
-import type { BbDecision, BbInteraction } from "./bb-adapter.js";
+import type { BbDecision, BbInteraction, BbPermissions } from "./bb-adapter.js";
 
 /**
  * Builders of bb interactions, in bb's own shape, for the tests. Each builder
@@ -15,6 +15,12 @@ export interface InteractionOptions {
   status?: Status;
   /** The decisions that bb offers for an approval. All three when not given. */
   decisions?: BbDecision[];
+  /** The ID of the tool call that an approval names (`subject.itemId`). */
+  itemId?: string;
+  /** The permissions that a tool approval asks for. None when not given. */
+  permissions?: BbPermissions;
+  /** The session grant of a command or a file change. `null` when not given. */
+  sessionGrant?: BbPermissions | null;
 }
 
 type Approval = Extract<BbInteraction["payload"], { kind: "approval" }>;
@@ -43,7 +49,7 @@ function provider(options: InteractionOptions) {
   };
 }
 
-const noPermissions = { fileSystem: null, network: null };
+const noPermissions: BbPermissions = { fileSystem: null, network: null };
 
 function approval(subject: Approval["subject"], options: InteractionOptions): BbInteraction {
   return {
@@ -60,7 +66,14 @@ function approval(subject: Approval["subject"], options: InteractionOptions): Bb
 
 export function commandApproval(command: string, options: InteractionOptions = {}): BbInteraction {
   return approval(
-    { kind: "command", itemId: "item_1", command, cwd: null, actions: [], sessionGrant: null },
+    {
+      kind: "command",
+      itemId: options.itemId ?? "item_1",
+      command,
+      cwd: null,
+      actions: [],
+      sessionGrant: options.sessionGrant ?? null,
+    },
     options,
   );
 }
@@ -70,18 +83,30 @@ export function permissionApproval(
   options: InteractionOptions = {},
 ): BbInteraction {
   return approval(
-    { kind: "permission_grant", itemId: "item_1", permissions: noPermissions, toolName },
+    {
+      kind: "permission_grant",
+      itemId: options.itemId ?? "item_1",
+      permissions: options.permissions ?? noPermissions,
+      toolName,
+    },
     options,
   );
 }
 
-export function toolUseApproval(tool: string, options: InteractionOptions = {}): BbInteraction {
+export function toolUseApproval(
+  tool: string,
+  options: InteractionOptions & { title?: string } = {},
+): BbInteraction {
   return approval(
     {
       kind: "tool_use",
-      itemId: "item_1",
+      itemId: options.itemId ?? "item_1",
       tool,
-      presentation: { icon: { glyph: "wrench" }, label: { pending: "Use", completed: "Used" } },
+      presentation: {
+        icon: { glyph: "wrench" },
+        label: { pending: "Use", completed: "Used" },
+        ...(options.title === undefined ? {} : { title: options.title }),
+      },
     },
     options,
   );
@@ -89,7 +114,12 @@ export function toolUseApproval(tool: string, options: InteractionOptions = {}):
 
 export function fileChangeApproval(options: InteractionOptions = {}): BbInteraction {
   return approval(
-    { kind: "file_change", itemId: "item_1", sessionGrant: null, writeScope: null },
+    {
+      kind: "file_change",
+      itemId: options.itemId ?? "item_1",
+      sessionGrant: options.sessionGrant ?? null,
+      writeScope: null,
+    },
     options,
   );
 }

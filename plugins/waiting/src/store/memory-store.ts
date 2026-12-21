@@ -23,7 +23,7 @@ export function createMemoryStore(): Store {
       [...openInteractions.values()]
         .filter((row) => row.threadId === threadId)
         .map((row) => ({ ...row })),
-    addOpenInteraction(row) {
+    writeOpenInteraction(row) {
       openInteractions.set(row.interactionId, { ...row });
     },
     removeOpenInteraction(interactionId) {

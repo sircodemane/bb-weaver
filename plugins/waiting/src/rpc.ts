@@ -13,7 +13,6 @@ const itemSchema = z.object({
   since: z.string(),
   text: z.string(),
   buttons: z.array(z.string()),
-  fullCommand: z.string().nullable(),
 }) satisfies z.ZodType<Item>;
 
 const pressResultSchema = z.discriminatedUnion("status", [

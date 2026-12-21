@@ -1,10 +1,12 @@
-import type { BbInteraction } from "../bb/bb-adapter.js";
+import type { BbInteraction, BbToolCall } from "../bb/bb-adapter.js";
 
 /**
  * The one text line of the item of an interaction
- * (design/interaction-list.md, "Fields of an item").
+ * (design/interaction-list.md, "Fields of an item"). `toolCall` is the tool
+ * call of a `permission_grant` or `file_change` approval, when the list found
+ * it in the timeline ("The tool call of an approval").
  */
-export function textLine(interaction: BbInteraction): string {
+export function textLine(interaction: BbInteraction, toolCall?: BbToolCall): string {
   const payload = interaction.payload;
   if (payload.kind === "approval") {
     const subject = payload.subject;
@@ -12,11 +14,12 @@ export function textLine(interaction: BbInteraction): string {
       case "command":
         return oneLine(subject.command);
       case "permission_grant":
-        return oneLine(subject.toolName ?? "Permissions");
+        return nameAndTitle(subject.toolName ?? "Permissions", toolCall?.title ?? null);
       case "tool_use":
-        return oneLine(subject.tool);
+        // A tool use has its own presentation: the list reads no tool call.
+        return nameAndTitle(subject.tool, subject.presentation.title ?? null);
       case "file_change":
-        return "Edit files";
+        return toolCall ? nameAndTitle(toolCall.label, toolCall.title) : "Edit files";
       case "plan":
         return oneLine(subject.plan);
     }
@@ -35,6 +38,12 @@ export function textLine(interaction: BbInteraction): string {
  * of the item; this bound only keeps the copy and the CLI output small.
  */
 const MAX_LENGTH = 200;
+
+/** The name, then the title after two spaces, on one line. Only the name when there is no title. */
+function nameAndTitle(name: string, title: string | null): string {
+  const cleanTitle = title?.trim() ?? "";
+  return oneLine(cleanTitle.length > 0 ? `${name.trim()}  ${cleanTitle}` : name);
+}
 
 /** The first line of `text`, with "…" when the text goes on after it. */
 function oneLine(text: string): string {

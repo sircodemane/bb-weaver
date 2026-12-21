@@ -1,7 +1,7 @@
 import type { BbAdapter, BbInteraction, BbThread } from "./bb/bb-adapter.js";
 import type { Item } from "./item.js";
 import { compare } from "./parts/compare.js";
-import { decisionButtons, fullCommand, resolutionFor } from "./parts/command-approval.js";
+import { answerFor, decisionButtons, toolCallOf } from "./parts/approval.js";
 import { kindLabel } from "./parts/kind-label.js";
 import { textLine } from "./parts/text-line.js";
 import type { OpenInteractionRow, Store } from "./store/store.js";
@@ -111,14 +111,20 @@ export function createList({ bb, store }: ListParts): List {
       parentThreadTitle: thread.parentThreadTitle,
     });
     const openNow = thread.interactions.filter((each) => each.status === "pending");
-    const { opened, ended } = compare(store.openInteractionsOf(threadId), openNow);
+    const copy = store.openInteractionsOf(threadId);
+    const { ended } = compare(copy, openNow);
     store.transaction(() => {
-      for (const interaction of opened) {
-        store.addOpenInteraction({
+      // Each open interaction, also one already in the copy: a later sync can
+      // find its tool call, and then its text line changes. A sync that does
+      // not find the tool call keeps the text line that the copy has.
+      for (const interaction of openNow) {
+        const toolCall = toolCallOf(interaction, thread.toolCalls);
+        const kept = copy.find((row) => row.interactionId === interaction.id);
+        store.writeOpenInteraction({
           interactionId: interaction.id,
           threadId,
           kind: kindLabel(interaction),
-          textLine: textLine(interaction),
+          textLine: kept && !toolCall ? kept.textLine : textLine(interaction, toolCall),
           openedAt: interaction.createdAt,
         });
       }
@@ -173,10 +179,10 @@ export function createList({ bb, store }: ListParts): List {
   async function press(itemId: string, buttonNumber: number): Promise<PressResult> {
     const interaction = lastRead.get(itemId);
     if (!interaction) return refused("This item is no longer in the list.");
-    const button = decisionButtons(interaction)[buttonNumber];
-    if (!button) return refused("This item has no such button.");
+    const answer = answerFor(interaction, buttonNumber);
+    if (!answer) return refused("This item has no such button.");
     try {
-      await bb.resolve(interaction.threadId, interaction.id, resolutionFor(button.decision));
+      await bb.resolve(interaction.threadId, interaction.id, answer);
     } catch (error) {
       return refused(error instanceof Error ? error.message : String(error));
     }
@@ -204,7 +210,6 @@ function toItem(
     since: new Date(row.openedAt).toISOString(),
     text: row.textLine,
     buttons: decisionButtons(interaction).map((button) => button.label),
-    fullCommand: fullCommand(interaction),
   };
 }
 

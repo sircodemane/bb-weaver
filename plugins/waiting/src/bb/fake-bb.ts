@@ -4,6 +4,7 @@ import type {
   BbInteraction,
   BbResolution,
   BbThread,
+  BbToolCall,
 } from "./bb-adapter.js";
 
 export interface FakeThread {
@@ -20,6 +21,8 @@ export interface FakeThread {
  */
 export interface FakeBb extends BbAdapter {
   addThread(thread: FakeThread): void;
+  /** The agent starts a tool call: bb writes it to the timeline of the thread. */
+  startToolCall(threadId: string, toolCall: BbToolCall & { id: string }): void;
   /** Opens the interaction in its thread. It sends no event. */
   open(interaction: BbInteraction): void;
   /** Answers the interaction from any surface. It sends no event. */
@@ -47,6 +50,7 @@ export interface FakeBb extends BbAdapter {
 export function createFakeBb(): FakeBb {
   const threads = new Map<string, Required<Omit<FakeThread, "parentId">> & FakeThread>();
   const interactions: BbInteraction[] = [];
+  const toolCalls = new Map<string, Record<string, BbToolCall>>();
   let events: BbEvents | undefined;
   let heldRead: Promise<void> | undefined;
   const failingReads = new Set<string>();
@@ -85,6 +89,9 @@ export function createFakeBb(): FakeBb {
         title: `Title of ${thread.id}`,
         ...thread,
       });
+    },
+    startToolCall(threadId, { id, label, title }) {
+      toolCalls.set(threadId, { ...toolCalls.get(threadId), [id]: { label, title } });
     },
     open(interaction) {
       if (!threads.has(interaction.threadId)) {
@@ -173,6 +180,7 @@ export function createFakeBb(): FakeBb {
             (each.status === "pending" || each.status === "resolving"),
         )
         .map((each) => structuredClone(each)),
+      toolCalls: { ...toolCalls.get(threadId) },
     };
   }
 }

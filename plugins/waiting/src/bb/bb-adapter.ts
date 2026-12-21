@@ -1,4 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { toolCallItemId } from "../parts/approval.js";
 
 /**
  * One interaction, in bb's own shape. bb does not export the type, so it is
@@ -13,11 +14,27 @@ export type BbResolution = Parameters<
   BbPluginApi["sdk"]["threads"]["interactions"]["resolve"]
 >[0]["resolution"];
 
+/** The permissions that a tool approval asks for, and that an answer grants. */
+export type BbPermissions = Extract<
+  Extract<BbInteraction["payload"], { kind: "approval" }>["subject"],
+  { kind: "permission_grant" }
+>["permissions"];
+
 /** A decision on an approval: `allow_once`, `allow_for_session` or `deny`. */
 export type BbDecision = Extract<
   BbInteraction["payload"],
   { kind: "approval" }
 >["availableDecisions"][number];
+
+/**
+ * bb's presentation of a tool call of the timeline (design/interaction-list.md,
+ * "The tool call of an approval"): its label while it waits ("Writing file")
+ * and its one-line title (the file path), or `null` when bb gives none.
+ */
+export interface BbToolCall {
+  label: string;
+  title: string | null;
+}
 
 /** A thread as the list reads it: its names and its interactions. */
 export interface BbThread {
@@ -29,6 +46,12 @@ export interface BbThread {
   parentThreadTitle: string | null;
   /** The interactions that bb lists for the thread: the status `pending` or `resolving`. */
   interactions: BbInteraction[];
+  /**
+   * The tool calls of the timeline that the open `permission_grant` and
+   * `file_change` approvals name, by their item ID (`subject.itemId`). A tool
+   * call that bb did not find is missing. It can hold more tool calls.
+   */
+  toolCalls: Record<string, BbToolCall>;
 }
 
 /** The events that the bb adapter gives to the list. */
@@ -64,6 +87,18 @@ export interface BbAdapter {
 /** The size of a page of `threads.list`. */
 const PAGE_SIZE = 200;
 
+/** The size of a page of `threads.events.list`: bb allows 100 at most. */
+const PAGE_SIZE_EVENTS = 100;
+
+/**
+ * How long before its approval the list still looks for a tool call. bb
+ * writes it about 30 ms before (bb 0.52.0); this leaves a wide margin.
+ */
+const TOOL_CALL_LEAD_MS = 5 * 60 * 1000;
+
+/** A bound on the pages of the timeline that one sync reads. */
+const MAX_TIMELINE_PAGES = 10;
+
 /** The real adapter: the bb SDK and the bb events. */
 export function createBbAdapter(bb: BbPluginApi): BbAdapter {
   async function parentTitle(parentThreadId: string | null): Promise<string | null> {
@@ -75,6 +110,63 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
       if (isNotFound(error)) return null;
       throw error;
     }
+  }
+
+  /**
+   * The tool calls that the `permission_grant` and `file_change` approvals of
+   * the thread name (design/interaction-list.md, "The tool call of an
+   * approval"). It reads the `item/started` events of the timeline, the
+   * newest first, one page at a time. It stops when it found each tool call,
+   * at the start of the timeline, or at events much older than the oldest
+   * approval: bb writes a tool call just before its approval. When bb fails
+   * to read the timeline, it gives the tool calls that it found until then:
+   * the text then uses its fallback, and the item stays.
+   */
+  async function readToolCalls(
+    threadId: string,
+    interactions: BbInteraction[],
+  ): Promise<Record<string, BbToolCall>> {
+    const wanted = new Map<string, number>();
+    for (const interaction of interactions) {
+      const itemId = toolCallItemId(interaction);
+      if (itemId !== null) wanted.set(itemId, interaction.createdAt);
+    }
+    const found: Record<string, BbToolCall> = {};
+    if (wanted.size === 0) return found;
+    const oldestUseful = Math.min(...wanted.values()) - TOOL_CALL_LEAD_MS;
+
+    let beforeSeq: number | undefined;
+    for (let page = 0; page < MAX_TIMELINE_PAGES; page++) {
+      let rows: Awaited<ReturnType<typeof bb.sdk.threads.events.list>>;
+      try {
+        rows = await bb.sdk.threads.events.list({
+          threadId,
+          types: ["item/started"],
+          order: "desc",
+          limit: PAGE_SIZE_EVENTS,
+          ...(beforeSeq === undefined ? {} : { beforeSeq }),
+        });
+      } catch {
+        break;
+      }
+      for (const row of rows) {
+        if (row.type !== "item/started") continue;
+        const item = row.data.item;
+        // The newest event of an item wins.
+        if (!wanted.has(item.id) || item.id in found) continue;
+        const presentation = "presentation" in item ? item.presentation : undefined;
+        if (presentation) {
+          found[item.id] = { label: presentation.label.pending, title: presentation.title ?? null };
+        }
+        // An item with no presentation is found too: the text uses its fallback.
+        wanted.delete(item.id);
+      }
+      const last = rows.at(-1);
+      if (wanted.size === 0 || !last || rows.length < PAGE_SIZE_EVENTS) break;
+      if (last.createdAt < oldestUseful) break;
+      beforeSeq = last.seq;
+    }
+    return found;
   }
 
   return {
@@ -95,9 +187,10 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
       try {
         const interactions = await bb.sdk.threads.interactions.list({ threadId });
         const thread = await bb.sdk.threads.get({ threadId });
-        const [project, parentThreadTitle] = await Promise.all([
+        const [project, parentThreadTitle, toolCalls] = await Promise.all([
           bb.sdk.projects.get({ projectId: thread.projectId }),
           parentTitle(thread.parentThreadId),
+          readToolCalls(threadId, interactions),
         ]);
         return {
           threadId,
@@ -105,6 +198,7 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
           threadTitle: displayTitle(thread),
           parentThreadTitle,
           interactions,
+          toolCalls,
         };
       } catch (error) {
         // A deleted thread, or a thread of a deleted project.

@@ -1,10 +1,9 @@
 import { ThreadChat } from "@get-bb/plugin-sdk/app";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { formatAge } from "../age.js";
 import type { Item } from "../item.js";
 import type { PressResult } from "../list.js";
 import { InsideList } from "./inside-list.js";
-import { useOverflows } from "./use-overflows.js";
 
 export interface ItemViewProps {
   item: Item;
@@ -23,9 +22,9 @@ export interface ItemViewProps {
 /**
  * One item, on two lines (design/interaction-list.md, "A long list"): the
  * project, the thread and the age; then the kind and the text. An expanded
- * item also shows bb's chat of its thread ("Expand"). A command approval also
- * has its decision buttons, and Show all when its command is cut ("Actions
- * on each item").
+ * item also shows bb's chat of its thread ("Expand"). An approval also has
+ * its decision buttons ("Actions on each item"). A long text stays cut with
+ * "…": Expand shows all of it in bb's form.
  */
 export function ItemView({
   item,
@@ -36,15 +35,8 @@ export function ItemView({
   onToggleExpand,
   onPress,
 }: ItemViewProps) {
-  const [showAll, setShowAll] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const textRef = useRef<HTMLSpanElement>(null);
-  const overflows = useOverflows(textRef, !showAll);
-  // Show all is for a command that is longer than one line: the list cut it
-  // at a line break or at its length, or the item cuts it at its width.
-  const canShowAll =
-    item.fullCommand !== null && (item.fullCommand !== item.text || overflows || showAll);
 
   // A button sends at once, with no step to confirm. If bb refuses the
   // answer, the item stays and shows the error.
@@ -88,33 +80,13 @@ export function ItemView({
       </div>
       {/* The actions wrap below the text when the item is narrow. */}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        <span className="w-24 shrink-0 self-start whitespace-nowrap text-muted-foreground">
+        <span className="w-24 shrink-0 whitespace-nowrap text-muted-foreground">
           {item.kind}
         </span>
-        {showAll && item.fullCommand !== null ? (
-          <span className="min-w-[8rem] flex-1 basis-0 whitespace-pre-wrap break-words text-foreground">
-            {item.fullCommand}
-          </span>
-        ) : (
-          <span
-            ref={textRef}
-            className="min-w-[8rem] flex-1 basis-0 truncate text-foreground"
-            title={item.text}
-          >
-            {item.text}
-          </span>
-        )}
+        <span className="min-w-[8rem] flex-1 basis-0 truncate text-foreground" title={item.text}>
+          {item.text}
+        </span>
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
-          {canShowAll ? (
-            <button
-              type="button"
-              className={ACTION_BUTTON_CLASS}
-              aria-expanded={showAll}
-              onClick={() => setShowAll((shown) => !shown)}
-            >
-              Show all
-            </button>
-          ) : null}
           {item.buttons.map((label, buttonNumber) => (
             <button
               key={label}

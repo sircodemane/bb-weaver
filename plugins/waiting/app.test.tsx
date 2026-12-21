@@ -21,7 +21,6 @@ function item(overrides: Partial<Item> = {}): Item {
     since: "2026-12-20T12:00:00.000Z",
     text: "Which database?",
     buttons: [],
-    fullCommand: null,
     ...overrides,
   };
 }
@@ -34,7 +33,6 @@ function commandItem(command: string, overrides: Partial<Item> = {}): Item {
     kind: "Approval",
     text: first === command ? command : `${first}…`,
     buttons: ["Allow once", "Allow for session", "Deny"],
-    fullCommand: command,
     ...overrides,
   });
 }
@@ -302,54 +300,26 @@ describe("the decision buttons of a command approval", () => {
   });
 });
 
-describe("Show all on a command approval", () => {
-  it("shows the full command at a click, and cuts it again at a second click", async () => {
-    const command = "npm test \\\n  -- --watch";
+describe("a long text of an approval", () => {
+  it("stays cut with …, with no Show all; Expand shows all of it, and the buttons show", async () => {
     const slot = renderSlot(
       page(),
       { subPath: "" },
-      { rpc: { items: () => [commandItem(command)] } },
+      { rpc: { items: () => [commandItem("npm test \\\n  -- --watch")] } },
     );
 
-    const showAll = await slot.findByRole("button", { name: "Show all" });
-    expect(slot.getByText("npm test \\…")).toBeTruthy();
-    expect(showAll.getAttribute("aria-expanded")).toBe("false");
-    showAll.click();
+    expect(await slot.findByText("npm test \\…")).toBeTruthy();
 
-    await vi.waitFor(() =>
-      expect(slot.getByText((_, element) => element?.textContent === command)).toBeTruthy(),
-    );
-    expect(showAll.getAttribute("aria-expanded")).toBe("true");
-    // The decision buttons show at all times.
-    expect(slot.getByRole("button", { name: "Deny Add the sync" })).toBeTruthy();
-
-    showAll.click();
-    await vi.waitFor(() => expect(slot.getByText("npm test \\…")).toBeTruthy());
+    expect(slot.queryByRole("button", { name: /Show all/ })).toBeNull();
+    expect(slot.getByRole("button", { name: "Expand Add the sync" })).toBeTruthy();
     expect(slot.getByRole("button", { name: "Deny Add the sync" })).toBeTruthy();
   });
 
-  it("has no Show all when the command fits on one line", async () => {
-    const slot = renderSlot(
-      page(),
-      { subPath: "" },
-      { rpc: { items: () => [commandItem("npm test")] } },
-    );
-
-    await slot.findByRole("button", { name: "Deny Add the sync" });
-
-    expect(slot.queryByRole("button", { name: "Show all" })).toBeNull();
-  });
-
-  it("has no Show all and no decision buttons on the other kinds", async () => {
-    const slot = renderSlot(
-      page(),
-      { subPath: "" },
-      { rpc: { items: () => [item({ text: "Which database?…" })] } },
-    );
+  it("has no decision buttons on an item that has none", async () => {
+    const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => [item()] } });
 
     await slot.findByRole("button", { name: "Open Add the sync" });
 
-    expect(slot.queryByRole("button", { name: "Show all" })).toBeNull();
     expect(slot.queryByRole("button", { name: /Allow|Deny/ })).toBeNull();
   });
 });

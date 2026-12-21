@@ -9,6 +9,7 @@ import {
   providerRequest,
   question,
   toolUseApproval,
+  type InteractionOptions,
 } from "./bb/fake-interactions.js";
 import { createList } from "./list.js";
 import { createMemoryStore } from "./store/memory-store.js";
@@ -53,7 +54,6 @@ describe("the interaction list", () => {
         since: "2026-12-20T12:00:00.000Z",
         text: "Which database?",
         buttons: [],
-        fullCommand: null,
       },
     ]);
   });
@@ -123,7 +123,42 @@ describe("the interaction list", () => {
     ]);
   });
 
-  describe("the decision buttons of a command approval", () => {
+  describe("the tool call of an approval", () => {
+    it("shows the title of the tool call of a tool approval, and the label and title for a file change", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      bb.startToolCall("thr_one", { id: "call_grep", label: "Searching files", title: "TODO" });
+      bb.startToolCall("thr_one", {
+        id: "call_write",
+        label: "Writing file",
+        title: "D:\\projects\\notes.md",
+      });
+      bb.open(permissionApproval("Grep", { itemId: "call_grep", createdAt: 1 }));
+      bb.open(fileChangeApproval({ itemId: "call_write", createdAt: 2 }));
+
+      await bb.start();
+
+      expect((await list.items()).map((item) => item.text)).toEqual([
+        "Grep  TODO",
+        "Writing file  D:\\projects\\notes.md",
+      ]);
+    });
+
+    it("updates the text when a later sync finds the tool call", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      bb.open(fileChangeApproval({ itemId: "call_write" }));
+      await bb.start();
+      expect((await list.items()).map((item) => item.text)).toEqual(["Edit files"]);
+
+      bb.startToolCall("thr_one", { id: "call_write", label: "Writing file", title: "notes.md" });
+      await bb.changeThread("thr_one");
+
+      expect((await list.items()).map((item) => item.text)).toEqual(["Writing file  notes.md"]);
+    });
+  });
+
+  describe("the decision buttons of an approval", () => {
     it("has one button for each decision that bb offers, in bb's order", async () => {
       const { bb, list } = setup();
       bb.addThread({ id: "thr_one" });
@@ -134,20 +169,42 @@ describe("the interaction list", () => {
 
       expect((await list.items()).map((item) => item.buttons)).toEqual([
         ["Allow once", "Allow for session", "Deny"],
-        ["Allow once", "Deny"],
+        ["Deny", "Allow once"],
       ]);
     });
 
-    it("gives no buttons to the other kinds", async () => {
+    it("gives the buttons to an approval for a command, a tool or a file change", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      const approvals = [
+        commandApproval("npm test"),
+        permissionApproval("WebFetch", { decisions: ["allow_once", "deny"] }),
+        toolUseApproval("fetch"),
+        fileChangeApproval(),
+      ];
+      approvals.forEach((interaction, index) => {
+        interaction.createdAt = index;
+        bb.open(interaction);
+      });
+
+      await bb.start();
+
+      expect((await list.items()).map((item) => item.buttons)).toEqual([
+        ["Allow once", "Allow for session", "Deny"],
+        ["Allow once", "Deny"],
+        ["Allow once", "Allow for session", "Deny"],
+        ["Allow once", "Allow for session", "Deny"],
+      ]);
+    });
+
+    it("gives no buttons to a plan, a question or an input request", async () => {
       const { bb, list } = setup();
       bb.addThread({ id: "thr_one" });
       const others = [
-        permissionApproval("WebFetch"),
-        toolUseApproval("fetch"),
-        fileChangeApproval(),
         planApproval("Add the sync"),
         question(["Which database?"]),
         pluginRequest("Merge the docs branch?"),
+        providerRequest("The MCP server asks for a token"),
       ];
       for (const interaction of others) bb.open(interaction);
 
@@ -157,38 +214,63 @@ describe("the interaction list", () => {
     });
   });
 
-  describe("the full command, for Show all", () => {
-    it("gives the full command of a command approval, and none for the other kinds", async () => {
-      const { bb, list } = setup();
-      bb.addThread({ id: "thr_one" });
-      bb.open(commandApproval("npm test \\\n  -- --watch", { createdAt: 1 }));
-      bb.open(question(["Which database?"], { createdAt: 2 }));
-
-      await bb.start();
-
-      expect((await list.items()).map((item) => [item.text, item.fullCommand])).toEqual([
-        ["npm test \\…", "npm test \\\n  -- --watch"],
-        ["Which database?", null],
-      ]);
-    });
-  });
-
   describe("press", () => {
+    const sessionGrant = { fileSystem: { read: ["D:\\projects"], write: [] }, network: null };
+    const permissions = { fileSystem: null, network: { enabled: true } };
+    const approvalFor = {
+      "a command": (options: InteractionOptions) => commandApproval("npm test", options),
+      "a file change": (options: InteractionOptions) => fileChangeApproval(options),
+      "a tool": (options: InteractionOptions) => permissionApproval("WebFetch", options),
+    };
+
+    // The values of bb's own approval form (design/interaction-list.md, the
+    // table of `grantedPermissions`).
     it.each([
-      [0, "Allow once", { decision: "allow_once", grantedPermissions: null }],
-      [1, "Allow for session", { decision: "allow_for_session", grantedPermissions: null }],
-      [2, "Deny", { decision: "deny" }],
-    ])("button %i (%s) sends its decision to bb, and the item leaves at once", async (number, _label, resolution) => {
+      ["a command", 0, { decision: "allow_once", grantedPermissions: null }],
+      ["a command", 1, { decision: "allow_for_session", grantedPermissions: sessionGrant }],
+      ["a command", 2, { decision: "deny" }],
+      ["a file change", 0, { decision: "allow_once", grantedPermissions: null }],
+      ["a file change", 1, { decision: "allow_for_session", grantedPermissions: sessionGrant }],
+      ["a file change", 2, { decision: "deny" }],
+      ["a tool", 0, { decision: "allow_once", grantedPermissions: permissions }],
+      ["a tool", 1, { decision: "allow_for_session", grantedPermissions: permissions }],
+      ["a tool", 2, { decision: "deny" }],
+    ] as const)(
+      "on an approval for %s, button %i sends the answer of bb's form, and the item leaves at once",
+      async (kind, number, resolution) => {
+        const { bb, list } = setup();
+        bb.addThread({ id: "thr_one" });
+        const options = { id: "pint_a", threadId: "thr_one", sessionGrant, permissions };
+        bb.open(approvalFor[kind](options));
+        await bb.start();
+
+        expect(await list.press("pint_a", number)).toEqual({ status: "done" });
+
+        expect(bb.resolutionOf("pint_a")).toEqual(resolution);
+        // bb sent no event yet: the sync of `press` removed the item.
+        expect(await list.items()).toEqual([]);
+      },
+    );
+
+    it("copies the permissions as bb's form does: network only when it is enabled", async () => {
       const { bb, list } = setup();
       bb.addThread({ id: "thr_one" });
-      bb.open(commandApproval("npm test", { id: "pint_c", threadId: "thr_one" }));
+      const asked = {
+        fileSystem: { read: ["D:\\projects"], write: ["D:\\projects\\notes.md"] },
+        network: { enabled: false },
+      };
+      bb.open(permissionApproval("Read", { id: "pint_a", permissions: asked }));
       await bb.start();
 
-      expect(await list.press("pint_c", number)).toEqual({ status: "done" });
+      await list.press("pint_a", 0);
 
-      expect(bb.resolutionOf("pint_c")).toEqual(resolution);
-      // bb sent no event yet: the sync of `press` removed the item.
-      expect(await list.items()).toEqual([]);
+      expect(bb.resolutionOf("pint_a")).toEqual({
+        decision: "allow_once",
+        grantedPermissions: {
+          fileSystem: { read: ["D:\\projects"], write: ["D:\\projects\\notes.md"] },
+          network: null,
+        },
+      });
     });
 
     it("takes the place of the button among the decisions that bb offers", async () => {
@@ -199,7 +281,10 @@ describe("the interaction list", () => {
 
       expect(await list.press("pint_c", 1)).toEqual({ status: "done" });
 
-      expect(bb.resolutionOf("pint_c")).toEqual({ decision: "deny" });
+      expect(bb.resolutionOf("pint_c")).toEqual({
+        decision: "allow_once",
+        grantedPermissions: null,
+      });
     });
 
     it("sends nothing for a button that the item does not have", async () => {

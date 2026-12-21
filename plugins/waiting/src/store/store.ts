@@ -27,7 +27,8 @@ export interface Store {
   openInteractions(): OpenInteractionRow[];
   /** The rows of the copy of one thread. */
   openInteractionsOf(threadId: string): OpenInteractionRow[];
-  addOpenInteraction(row: OpenInteractionRow): void;
+  /** Adds the row, or replaces the row of the same interaction. */
+  writeOpenInteraction(row: OpenInteractionRow): void;
   removeOpenInteraction(interactionId: string): void;
 }
 
@@ -88,7 +89,7 @@ export function createSqliteStore(bb: BbPluginApi): Store {
         )
         .all(threadId)
         .map(fromColumns),
-    addOpenInteraction(row) {
+    writeOpenInteraction(row) {
       db()
         .prepare(
           `INSERT OR REPLACE INTO open_interactions
