@@ -47,6 +47,16 @@ function createBbState() {
           return dto(row);
         },
         interactions: {
+          resolve: ({ interactionId, resolution }: { interactionId: string; resolution: unknown }) => {
+            const interaction = interactions.find((each) => each.id === interactionId);
+            if (!interaction) throw notFound();
+            if (interaction.status !== "pending") {
+              throw Object.assign(new Error("Interaction already resolved"), { status: 409 });
+            }
+            interaction.status = "resolved";
+            interaction.resolution = resolution as never;
+            return interaction;
+          },
           list: ({ threadId }: { threadId: string }) => {
             if (!threads.has(threadId)) throw notFound();
             return interactions.filter(
@@ -130,6 +140,40 @@ describe("bb waiting list", () => {
     expect((await listJson()).map((item) => item.id)).toEqual(["pint_q"]);
   });
 
+  it("answers a command approval with the RPC `press`, and the item leaves", async () => {
+    const { harness, state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    state.interactions.push(commandApproval("npm test", { id: "pint_c", threadId: "thr_one" }));
+    await emit("interaction.pending", "thr_one");
+    expect((await listJson())[0]).toMatchObject({
+      buttons: ["Allow once", "Allow for session", "Deny"],
+      fullCommand: "npm test",
+    });
+
+    const result = await harness.behavior.callRpc("press", { itemId: "pint_c", buttonNumber: 2 });
+
+    expect(result).toEqual({ status: "done" });
+    expect(harness.sdk.callsTo("threads.interactions.resolve")).toEqual([
+      [{ threadId: "thr_one", interactionId: "pint_c", resolution: { decision: "deny" } }],
+    ]);
+    expect(await listJson()).toEqual([]);
+  });
+
+  it("returns bb's error from the RPC `press`, and keeps the item", async () => {
+    const { harness, state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    const interaction = commandApproval("npm test", { id: "pint_c", threadId: "thr_one" });
+    state.interactions.push(interaction);
+    await emit("interaction.pending", "thr_one");
+    // Answered on another surface; bb sent no event yet.
+    interaction.status = "resolved";
+
+    const result = await harness.behavior.callRpc("press", { itemId: "pint_c", buttonNumber: 0 });
+
+    expect(result).toEqual({ status: "error", message: "Interaction already resolved" });
+    expect((await listJson()).map((item) => item.id)).toEqual(["pint_c"]);
+  });
+
   it("publishes the full list on one realtime channel at each change", async () => {
     const { harness, state, listJson, emit } = await loadPlugin();
     state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
@@ -195,6 +239,8 @@ describe("bb waiting list", () => {
         kind: "Question",
         since: "2026-12-20T12:00:00.000Z",
         text: "Which database?",
+        buttons: [],
+        fullCommand: null,
       },
     ]);
   });

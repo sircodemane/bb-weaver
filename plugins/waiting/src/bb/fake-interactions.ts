@@ -1,4 +1,4 @@
-import type { BbInteraction } from "./bb-adapter.js";
+import type { BbDecision, BbInteraction } from "./bb-adapter.js";
 
 /**
  * Builders of bb interactions, in bb's own shape, for the tests. Each builder
@@ -13,7 +13,11 @@ export interface InteractionOptions {
   /** The time the interaction opened, in milliseconds since the epoch. */
   createdAt?: number;
   status?: Status;
+  /** The decisions that bb offers for an approval. All three when not given. */
+  decisions?: BbDecision[];
 }
+
+type Approval = Extract<BbInteraction["payload"], { kind: "approval" }>;
 
 let nextId = 1;
 
@@ -41,15 +45,12 @@ function provider(options: InteractionOptions) {
 
 const noPermissions = { fileSystem: null, network: null };
 
-function approval(
-  subject: Extract<BbInteraction["payload"], { kind: "approval" }>["subject"],
-  options: InteractionOptions,
-): BbInteraction {
+function approval(subject: Approval["subject"], options: InteractionOptions): BbInteraction {
   return {
     ...provider(options),
     payload: {
       kind: "approval",
-      availableDecisions: ["allow_once", "allow_for_session", "deny"],
+      availableDecisions: options.decisions ?? ["allow_once", "allow_for_session", "deny"],
       reason: null,
       subject,
     },

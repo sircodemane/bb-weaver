@@ -20,8 +20,23 @@ function item(overrides: Partial<Item> = {}): Item {
     kind: "Question",
     since: "2026-12-20T12:00:00.000Z",
     text: "Which database?",
+    buttons: [],
+    fullCommand: null,
     ...overrides,
   };
+}
+
+/** The item of a command approval, as the list gives it. */
+function commandItem(command: string, overrides: Partial<Item> = {}): Item {
+  const [first = ""] = command.split("\n");
+  return item({
+    id: "pint_c",
+    kind: "Approval",
+    text: first === command ? command : `${first}…`,
+    buttons: ["Allow once", "Allow for session", "Deny"],
+    fullCommand: command,
+    ...overrides,
+  });
 }
 
 /** The navigation page: the list as a page, and its entry. */
@@ -213,6 +228,129 @@ describe("Expand on an item of the list Waiting for you", () => {
     expect(await slot.findByRole("button", { name: "Expand Another one" })).toBeTruthy();
     expect(slot.queryByRole("button", { name: "Expand This one" })).toBeNull();
     expect(slot.getByRole("button", { name: "Open This one" })).toBeTruthy();
+  });
+});
+
+describe("the decision buttons of a command approval", () => {
+  it("shows one button for each decision, and a click sends it at once with its place", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      {
+        rpc: {
+          items: () => [commandItem("npm test", { buttons: ["Allow once", "Deny"] })],
+          press: () => ({ status: "done" }),
+        },
+      },
+    );
+
+    const deny = await slot.findByRole("button", { name: "Deny Add the sync" });
+    expect(slot.getByRole("button", { name: "Allow once Add the sync" }).textContent).toBe(
+      "Allow once",
+    );
+    expect(slot.queryByRole("button", { name: /Allow for session/ })).toBeNull();
+    deny.click();
+
+    await vi.waitFor(() =>
+      expect(slot.inspection.rpcCalls.at(-1)).toMatchObject({
+        method: "press",
+        input: { itemId: "pint_c", buttonNumber: 1 },
+      }),
+    );
+    expect(slot.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the item and shows the error when bb refuses the answer", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      {
+        rpc: {
+          items: () => [commandItem("npm test")],
+          press: () => ({
+            status: "error",
+            message: "The interaction already has a different answer.",
+          }),
+        },
+      },
+    );
+
+    (await slot.findByRole("button", { name: "Allow once Add the sync" })).click();
+
+    const alert = await slot.findByRole("alert");
+    expect(alert.textContent).toContain("The interaction already has a different answer.");
+    expect(slot.getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("shows the error when the RPC call itself fails", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      {
+        rpc: {
+          items: () => [commandItem("npm test")],
+          press: () => {
+            throw new Error("The plugin is not running.");
+          },
+        },
+      },
+    );
+
+    (await slot.findByRole("button", { name: "Deny Add the sync" })).click();
+
+    expect((await slot.findByRole("alert")).textContent).toContain("The plugin is not running.");
+  });
+});
+
+describe("Show all on a command approval", () => {
+  it("shows the full command at a click, and cuts it again at a second click", async () => {
+    const command = "npm test \\\n  -- --watch";
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      { rpc: { items: () => [commandItem(command)] } },
+    );
+
+    const showAll = await slot.findByRole("button", { name: "Show all" });
+    expect(slot.getByText("npm test \\…")).toBeTruthy();
+    expect(showAll.getAttribute("aria-expanded")).toBe("false");
+    showAll.click();
+
+    await vi.waitFor(() =>
+      expect(slot.getByText((_, element) => element?.textContent === command)).toBeTruthy(),
+    );
+    expect(showAll.getAttribute("aria-expanded")).toBe("true");
+    // The decision buttons show at all times.
+    expect(slot.getByRole("button", { name: "Deny Add the sync" })).toBeTruthy();
+
+    showAll.click();
+    await vi.waitFor(() => expect(slot.getByText("npm test \\…")).toBeTruthy());
+    expect(slot.getByRole("button", { name: "Deny Add the sync" })).toBeTruthy();
+  });
+
+  it("has no Show all when the command fits on one line", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      { rpc: { items: () => [commandItem("npm test")] } },
+    );
+
+    await slot.findByRole("button", { name: "Deny Add the sync" });
+
+    expect(slot.queryByRole("button", { name: "Show all" })).toBeNull();
+  });
+
+  it("has no Show all and no decision buttons on the other kinds", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      { rpc: { items: () => [item({ text: "Which database?…" })] } },
+    );
+
+    await slot.findByRole("button", { name: "Open Add the sync" });
+
+    expect(slot.queryByRole("button", { name: "Show all" })).toBeNull();
+    expect(slot.queryByRole("button", { name: /Allow|Deny/ })).toBeNull();
   });
 });
 

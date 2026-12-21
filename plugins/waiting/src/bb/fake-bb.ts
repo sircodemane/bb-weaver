@@ -1,4 +1,10 @@
-import type { BbAdapter, BbEvents, BbInteraction, BbThread } from "./bb-adapter.js";
+import type {
+  BbAdapter,
+  BbEvents,
+  BbInteraction,
+  BbResolution,
+  BbThread,
+} from "./bb-adapter.js";
 
 export interface FakeThread {
   id: string;
@@ -17,7 +23,9 @@ export interface FakeBb extends BbAdapter {
   /** Opens the interaction in its thread. It sends no event. */
   open(interaction: BbInteraction): void;
   /** Answers the interaction from any surface. It sends no event. */
-  answer(interactionId: string): void;
+  answer(interactionId: string, resolution?: BbResolution): void;
+  /** The answer that bb keeps for the interaction, or `null` while it has none. */
+  resolutionOf(interactionId: string): BbResolution | null;
   /** bb keeps the answer until the host connects (status `resolving`). */
   answerWhileHostAway(interactionId: string): void;
   /** Deletes the thread: bb then finds no thread (HTTP 404). */
@@ -48,11 +56,26 @@ export function createFakeBb(): FakeBb {
     return events;
   }
 
-  function setStatus(interactionId: string, status: BbInteraction["status"]) {
+  function find(interactionId: string): BbInteraction {
     const interaction = interactions.find((each) => each.id === interactionId);
     if (!interaction) throw new Error(`The fake bb has no interaction ${interactionId}.`);
+    return interaction;
+  }
+
+  function setStatus(
+    interactionId: string,
+    status: BbInteraction["status"],
+    resolution: BbResolution | null = null,
+  ) {
+    const interaction = find(interactionId);
     interaction.status = status;
     interaction.resolvedAt = Date.now();
+    interaction.resolution = resolution as BbInteraction["resolution"];
+  }
+
+  /** An error as bb's SDK throws it for a refused request. */
+  function httpError(status: number, message: string): Error {
+    return Object.assign(new Error(message), { status });
   }
 
   return {
@@ -69,7 +92,10 @@ export function createFakeBb(): FakeBb {
       }
       interactions.push(structuredClone(interaction));
     },
-    answer: (interactionId) => setStatus(interactionId, "resolved"),
+    answer: (interactionId, resolution = { decision: "allow_once", grantedPermissions: null }) =>
+      setStatus(interactionId, "resolved", resolution),
+    resolutionOf: (interactionId) =>
+      (find(interactionId).resolution as BbResolution | null) ?? null,
     answerWhileHostAway: (interactionId) => setStatus(interactionId, "resolving"),
     deleteThread(threadId) {
       threads.delete(threadId);
@@ -101,6 +127,30 @@ export function createFakeBb(): FakeBb {
       const result = readNow(threadId);
       await hold;
       return result;
+    },
+    // bb's rules (design/interaction-list.md, "The interface of the list"):
+    // a pending interaction takes the answer; a second, equal answer returns
+    // it; a different answer gets HTTP 409.
+    async resolve(threadId, interactionId, resolution) {
+      const interaction = interactions.find(
+        (each) => each.id === interactionId && each.threadId === threadId,
+      );
+      if (!interaction || !threads.has(threadId)) {
+        throw httpError(404, `bb has no interaction ${interactionId}.`);
+      }
+      if (interaction.status !== "pending") {
+        if (JSON.stringify(interaction.resolution) === JSON.stringify(resolution)) return;
+        throw httpError(409, `The interaction ${interactionId} already has a different answer.`);
+      }
+      const payload = interaction.payload;
+      if (
+        payload.kind !== "approval" ||
+        !("decision" in resolution) ||
+        !payload.availableDecisions.includes(resolution.decision)
+      ) {
+        throw httpError(400, `The interaction ${interactionId} does not take this answer.`);
+      }
+      setStatus(interactionId, "resolved", resolution);
     },
     listen(listener) {
       events = listener;

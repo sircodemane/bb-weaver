@@ -32,4 +32,14 @@ export interface Item {
   since: string;
   /** The one text line of the item. */
   text: string;
+  /**
+   * The labels of the buttons in the item, in their order. `press` takes the
+   * place of a button in this list. The values stay in the list.
+   */
+  buttons: string[];
+  /**
+   * For a command approval, the full command, which Show all shows. The text
+   * line cuts it to one line. `null` for the other kinds.
+   */
+  fullCommand: string | null;
 }

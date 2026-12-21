@@ -8,6 +8,17 @@ export type BbInteraction = Awaited<
   ReturnType<BbPluginApi["sdk"]["threads"]["interactions"]["get"]>
 >;
 
+/** The answer to an interaction, in bb's own shape (`interactions.resolve`). */
+export type BbResolution = Parameters<
+  BbPluginApi["sdk"]["threads"]["interactions"]["resolve"]
+>[0]["resolution"];
+
+/** A decision on an approval: `allow_once`, `allow_for_session` or `deny`. */
+export type BbDecision = Extract<
+  BbInteraction["payload"],
+  { kind: "approval" }
+>["availableDecisions"][number];
+
 /** A thread as the list reads it: its names and its interactions. */
 export interface BbThread {
   threadId: string;
@@ -41,6 +52,11 @@ export interface BbAdapter {
   threadsWithOpenInteractions(): Promise<string[]>;
   /** The thread, or `null` when bb finds no thread (HTTP 404). */
   readThread(threadId: string): Promise<BbThread | null>;
+  /**
+   * Answers an interaction of an agent (`interactions.resolve`). Throws when
+   * bb refuses the answer, for example HTTP 409 for a different answer.
+   */
+  resolve(threadId: string, interactionId: string, resolution: BbResolution): Promise<void>;
   /** Gives the events of bb to the list. The list calls it once. */
   listen(events: BbEvents): void;
 }
@@ -95,6 +111,10 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
         if (isNotFound(error)) return null;
         throw error;
       }
+    },
+
+    async resolve(threadId, interactionId, resolution) {
+      await bb.sdk.threads.interactions.resolve({ threadId, interactionId, resolution });
     },
 
     listen(events) {

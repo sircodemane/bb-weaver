@@ -1,7 +1,7 @@
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { KIND_LABELS, type Item } from "./item.js";
-import type { List } from "./list.js";
+import type { List, PressResult } from "./list.js";
 
 const itemSchema = z.object({
   id: z.string(),
@@ -12,7 +12,14 @@ const itemSchema = z.object({
   kind: z.enum(KIND_LABELS),
   since: z.string(),
   text: z.string(),
+  buttons: z.array(z.string()),
+  fullCommand: z.string().nullable(),
 }) satisfies z.ZodType<Item>;
+
+const pressResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("done") }),
+  z.object({ status: z.literal("error"), message: z.string() }),
+]) satisfies z.ZodType<PressResult>;
 
 /**
  * The RPC for the app part (design/interaction-list.md, "The other
@@ -27,6 +34,11 @@ export const rpcContract = defineRpcContract({
     input: z.object({ itemId: z.string() }).strict(),
     output: z.null(),
   },
+  // The app gives only the place of the button. The list finds its value.
+  press: {
+    input: z.object({ itemId: z.string(), buttonNumber: z.number().int().min(0) }).strict(),
+    output: pressResultSchema,
+  },
 });
 
 /** The RPC adapter: each method calls the same call of the list. */
@@ -37,5 +49,6 @@ export function registerRpc(bb: BbPluginApi, list: List): void {
       await list.open(itemId);
       return null;
     },
+    press: ({ itemId, buttonNumber }) => list.press(itemId, buttonNumber),
   });
 }

@@ -1,6 +1,7 @@
 import { useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
 import { useState } from "react";
 import type { Item } from "../item.js";
+import type { PressResult } from "../list.js";
 import type { rpcContract } from "../rpc.js";
 import { ItemView } from "./item-view.js";
 import { TITLE } from "./names.js";
@@ -37,6 +38,16 @@ export function ListView({ thisThreadId }: ListViewProps) {
     rpc.call("open", { itemId: item.id }).catch(() => {});
   }
 
+  // The app gives only the place of the button: the list finds its value.
+  async function press(item: Item, buttonNumber: number): Promise<PressResult> {
+    try {
+      return await rpc.call("press", { itemId: item.id, buttonNumber });
+    } catch (error) {
+      // The answer did not reach bb, so the item stays and shows why.
+      return { status: "error", message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   // An expanded item closes when the item leaves the list, for example after
   // the answer (design/interaction-list.md, "Expand"). It stays closed if bb
   // sends the item back later.
@@ -63,6 +74,7 @@ export function ListView({ thisThreadId }: ListViewProps) {
               isExpanded={item.id === expandedId}
               onOpen={open}
               onToggleExpand={toggleExpand}
+              onPress={press}
             />
           ))}
         </ul>

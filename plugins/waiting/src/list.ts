@@ -1,6 +1,7 @@
-import type { BbAdapter, BbThread } from "./bb/bb-adapter.js";
+import type { BbAdapter, BbInteraction, BbThread } from "./bb/bb-adapter.js";
 import type { Item } from "./item.js";
 import { compare } from "./parts/compare.js";
+import { decisionButtons, fullCommand, resolutionFor } from "./parts/command-approval.js";
 import { kindLabel } from "./parts/kind-label.js";
 import { textLine } from "./parts/text-line.js";
 import type { OpenInteractionRow, Store } from "./store/store.js";
@@ -40,15 +41,22 @@ type ThreadNames = Pick<BbThread, "project" | "threadTitle" | "parentThreadTitle
 export function createList({ bb, store }: ListParts): List {
   const listeners = new Set<(items: Item[]) => void>();
   const names = new Map<string, ThreadNames>();
+  /**
+   * The last read of each open interaction, as bb gave it. The buttons and
+   * the answers come from it. Like the names, the list reads it again at
+   * each sync, also after a restart.
+   */
+  const lastRead = new Map<string, BbInteraction>();
 
   function currentItems(): Item[] {
     return store
       .openInteractions()
       .flatMap((row) => {
         const threadNames = names.get(row.threadId);
+        const interaction = lastRead.get(row.interactionId);
         // A thread that the list did not read since the plugin started has no
         // names yet. Its sync at the start adds them.
-        return threadNames ? [toItem(row, threadNames)] : [];
+        return threadNames && interaction ? [toItem(row, threadNames, interaction)] : [];
       })
       .sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
   }
@@ -89,6 +97,7 @@ export function createList({ bb, store }: ListParts): List {
     store.transaction(() => {
       for (const row of store.openInteractionsOf(threadId)) {
         store.removeOpenInteraction(row.interactionId);
+        lastRead.delete(row.interactionId);
       }
     });
   }
@@ -116,6 +125,8 @@ export function createList({ bb, store }: ListParts): List {
       // For now, each end of an interaction makes its item leave.
       for (const row of ended) store.removeOpenInteraction(row.interactionId);
     });
+    for (const row of ended) lastRead.delete(row.interactionId);
+    for (const interaction of openNow) lastRead.set(interaction.id, interaction);
   }
 
   bb.listen({
@@ -151,11 +162,40 @@ export function createList({ bb, store }: ListParts): List {
     // `open` removes the notice of the item when notices come.
     open: async () => {},
     clear: async () => notBuilt("clear"),
-    press: async () => notBuilt("press"),
+    press,
   };
+
+  /**
+   * Sends the answer of the button to bb, then syncs the thread so the item
+   * leaves at once (design/interaction-list.md, "The interface of the list").
+   * The item stays when bb refuses the answer.
+   */
+  async function press(itemId: string, buttonNumber: number): Promise<PressResult> {
+    const interaction = lastRead.get(itemId);
+    if (!interaction) return refused("This item is no longer in the list.");
+    const button = decisionButtons(interaction)[buttonNumber];
+    if (!button) return refused("This item has no such button.");
+    try {
+      await bb.resolve(interaction.threadId, interaction.id, resolutionFor(button.decision));
+    } catch (error) {
+      return refused(error instanceof Error ? error.message : String(error));
+    }
+    // bb has the answer. If this sync fails, the next event of the thread
+    // removes the item.
+    await syncThread(interaction.threadId).catch(() => {});
+    return { status: "done" };
+  }
 }
 
-function toItem(row: OpenInteractionRow, threadNames: ThreadNames): Item {
+function refused(message: string): PressResult {
+  return { status: "error", message };
+}
+
+function toItem(
+  row: OpenInteractionRow,
+  threadNames: ThreadNames,
+  interaction: BbInteraction,
+): Item {
   return {
     id: row.interactionId,
     threadId: row.threadId,
@@ -163,6 +203,8 @@ function toItem(row: OpenInteractionRow, threadNames: ThreadNames): Item {
     kind: row.kind,
     since: new Date(row.openedAt).toISOString(),
     text: row.textLine,
+    buttons: decisionButtons(interaction).map((button) => button.label),
+    fullCommand: fullCommand(interaction),
   };
 }
 
