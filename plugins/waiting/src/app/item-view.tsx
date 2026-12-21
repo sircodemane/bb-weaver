@@ -34,6 +34,8 @@ export function ItemView({
   // An item of the thread on the screen does not expand: that thread already
   // shows its forms (design/interaction-list.md, "Expand").
   const canExpand = !isThisThread;
+  // A second click on the button closes the expanded item ("Expand").
+  const expandText = isExpanded ? "Collapse" : "Expand";
   return (
     <li className="flex flex-col gap-0.5 border-b border-border px-4 py-2 last:border-b-0">
       <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
@@ -66,10 +68,10 @@ export function ItemView({
             type="button"
             className={ACTION_BUTTON_CLASS}
             aria-expanded={isExpanded}
-            aria-label={`Expand ${item.threadTitle}`}
+            aria-label={`${expandText} ${item.threadTitle}`}
             onClick={() => onToggleExpand(item)}
           >
-            Expand
+            {expandText}
           </button>
         ) : null}
         <button

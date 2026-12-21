@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Item } from "../item.js";
 import type { rpcContract } from "../rpc.js";
 import { ItemView } from "./item-view.js";
+import { TITLE } from "./names.js";
 import { useList } from "./use-list.js";
 import { useNow } from "./use-now.js";
 
@@ -24,8 +25,7 @@ export function ListView({ thisThreadId }: ListViewProps) {
   // One item at a time is expanded (design/interaction-list.md, "Expand").
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  // A second click closes the expanded item: a choice of the build, in gap 03
-  // of the design.
+  // A second click closes the expanded item.
   function toggleExpand(item: Item) {
     setExpandedId((current) => (current === item.id ? null : item.id));
   }
@@ -48,7 +48,7 @@ export function ListView({ thisThreadId }: ListViewProps) {
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="shrink-0 border-b border-border px-4 py-2">
-        <h2 className="text-sm font-medium text-foreground">{countText(items.length)}</h2>
+        <h2 className="text-sm font-medium text-foreground">{headerText(items.length)}</h2>
       </header>
       {items.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted-foreground">Nothing waits for you.</p>
@@ -71,6 +71,7 @@ export function ListView({ thisThreadId }: ListViewProps) {
   );
 }
 
-function countText(count: number): string {
-  return count === 1 ? "1 item" : `${count} items`;
+/** The header of the list: the name and the count (design/interaction-list.md, "A long list"). */
+function headerText(count: number): string {
+  return `${TITLE} · ${count}`;
 }

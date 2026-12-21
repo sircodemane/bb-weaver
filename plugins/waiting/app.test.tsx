@@ -59,7 +59,7 @@ describe("the page Waiting for you", () => {
 
     const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => items } });
 
-    expect(await slot.findByRole("heading", { name: /2 items/ })).toBeTruthy();
+    expect(await slot.findByRole("heading", { name: "Waiting for you · 2" })).toBeTruthy();
     const rows = slot.getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
       expect.stringMatching(/bb-weaver.*Fix the docs.*2h.*Question.*Which database\?/),
@@ -72,16 +72,16 @@ describe("the page Waiting for you", () => {
 
   it("takes each new list from the realtime channel", async () => {
     const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => [item()] } });
-    await slot.findByRole("heading", { name: "1 item" });
+    await slot.findByRole("heading", { name: "Waiting for you · 1" });
 
     await slot.behavior.emitRealtime(LIST_CHANNEL, [
       item(),
       item({ id: "pint_c", kind: "Approval", text: "npm test" }),
     ]);
 
-    expect(slot.getByRole("heading", { name: "2 items" })).toBeTruthy();
+    expect(slot.getByRole("heading", { name: "Waiting for you · 2" })).toBeTruthy();
     await slot.behavior.emitRealtime(LIST_CHANNEL, []);
-    expect(slot.getByRole("heading", { name: "0 items" })).toBeTruthy();
+    expect(slot.getByRole("heading", { name: "Waiting for you · 0" })).toBeTruthy();
     expect(slot.getByText("Nothing waits for you.")).toBeTruthy();
     expect(slot.inspection.rpcCalls.map((call) => call.method)).toEqual(["items"]);
   });
@@ -89,14 +89,14 @@ describe("the page Waiting for you", () => {
   it("reads the items again after a reconnect", async () => {
     let onServer = [item()];
     const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => onServer } });
-    await slot.findByRole("heading", { name: "1 item" });
+    await slot.findByRole("heading", { name: "Waiting for you · 1" });
 
     await slot.behavior.setRealtimeConnectionState("reconnecting");
     // A signal that bb sent while the window was disconnected is lost.
     onServer = [];
     await slot.behavior.setRealtimeConnectionState("connected");
 
-    expect(await slot.findByRole("heading", { name: "0 items" })).toBeTruthy();
+    expect(await slot.findByRole("heading", { name: "Waiting for you · 0" })).toBeTruthy();
     expect(slot.inspection.rpcCalls.map((call) => call.method)).toEqual(["items", "items"]);
   });
 
@@ -140,6 +140,8 @@ describe("Expand on an item of the list Waiting for you", () => {
     await vi.waitFor(() => expect(chats(slot)).toEqual(["thr_one"]));
     const [only] = slot.getAllByRole("listitem");
     expect(only?.querySelector("[data-testid=bb-thread-chat]")).toBeTruthy();
+    expect(expand.textContent).toBe("Collapse");
+    expect(expand.getAttribute("aria-label")).toBe("Collapse Add the sync");
     expect(expand.getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -167,15 +169,17 @@ describe("Expand on an item of the list Waiting for you", () => {
     ).toBe("false");
   });
 
-  it("closes the expanded item at a second click", async () => {
+  it("closes the expanded item at a second click, on Collapse", async () => {
     const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => [item()] } });
 
-    const expand = await slot.findByRole("button", { name: "Expand Add the sync" });
-    expand.click();
+    (await slot.findByRole("button", { name: "Expand Add the sync" })).click();
     await vi.waitFor(() => expect(chats(slot)).toEqual(["thr_one"]));
-    expand.click();
+    slot.getByRole("button", { name: "Collapse Add the sync" }).click();
 
     await vi.waitFor(() => expect(chats(slot)).toEqual([]));
+    const button = slot.getByRole("button", { name: "Expand Add the sync" });
+    expect(button.textContent).toBe("Expand");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("closes the expanded item when the item leaves the list", async () => {
