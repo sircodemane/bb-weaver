@@ -55,13 +55,15 @@ describe("endGroup", () => {
     });
   });
 
+  // An interaction of an agent (origin `provider`): its questions, its
+  // approvals, and the plugin-defined requests of its provider (gap 07).
   describe.each([
     ["a question", question(["Which database?"])],
     ["an approval", commandApproval("npm test")],
-  ])("%s of an agent", (_, interaction) => {
-    it("leaves when it is answered (resolved), or bb keeps the answer (resolving)", () => {
+    ["a plugin-defined request of the provider", providerRequest("The MCP server asks")],
+  ])("%s, an interaction of an agent", (_, interaction) => {
+    it("leaves when bb sent the answer (resolved)", () => {
       expect(endGroup(ended(interaction, "resolved", null))).toBe("leaves");
-      expect(endGroup(ended(interaction, "resolving", null))).toBe("leaves");
     });
 
     it.each([
@@ -88,16 +90,6 @@ describe("endGroup", () => {
     it("is interrupted when bb keeps no reason", () => {
       expect(endGroup(ended(interaction, "interrupted", null))).toBe("interrupted");
     });
-  });
-
-  it("follows the rules of an agent for a provider's plugin-defined request (gap 07)", () => {
-    const request = providerRequest("The MCP server asks for a token");
-    expect(endGroup(ended(request, "interrupted", "Thread stopped by user request"))).toBe(
-      "leaves",
-    );
-    expect(
-      endGroup(ended(request, "interrupted", "Host daemon restarted while awaiting user interaction")),
-    ).toBe("interrupted");
   });
 
   it("leaves when bb finds no interaction: the thread was deleted (HTTP 404)", () => {

@@ -1018,6 +1018,74 @@ describe("the interaction list", () => {
       expect(await list.items()).toEqual([]);
     });
 
+    // Gap 08: bb sets `resolving` first for each answer, and can then fail
+    // to send the answer to the agent.
+    describe("an answer that bb could not send", () => {
+      const SEND_ERROR = "Failed to deliver the answer: provider exited";
+
+      it("makes an Interrupted notice when bb could not send the answer", async () => {
+        const { bb, shown } = await startedWithOneThread();
+        bb.open(commandApproval("npm test", { id: "pint_c", createdAt: at(0) }));
+        await bb.changeThread("thr_one");
+
+        bb.answerWhileHostAway("pint_c");
+        await bb.changeThread("thr_one");
+        expect(await shown()).toEqual([]);
+
+        bb.interrupt("pint_c", SEND_ERROR, { resolvedAt: at(7) });
+        await bb.changeThread("thr_one");
+
+        expect(await shown()).toEqual([["Interrupted", "npm test", iso(7)]]);
+      });
+
+      it("keeps the answered row hidden while bb sends the answer, and drops it when bb sent it", async () => {
+        const { bb, store, shown } = await startedWithOneThread();
+        bb.open(commandApproval("npm test", { id: "pint_c" }));
+        await bb.changeThread("thr_one");
+
+        bb.answerWhileHostAway("pint_c");
+        await bb.changeThread("thr_one");
+        await bb.changeThread("thr_one");
+        expect(await shown()).toEqual([]);
+        expect(store.openInteractions()).toMatchObject([{ interactionId: "pint_c", answered: true }]);
+
+        bb.answer("pint_c");
+        await bb.changeThread("thr_one");
+
+        expect(await shown()).toEqual([]);
+        expect(store.openInteractions()).toEqual([]);
+      });
+
+      it("makes the notice for an answer that bb could not send while the plugin was not loaded", async () => {
+        const { bb, store } = await startedWithOneThread();
+        bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(0) }));
+        await bb.changeThread("thr_one");
+        bb.answerWhileHostAway("pint_q");
+        await bb.changeThread("thr_one");
+
+        bb.interrupt("pint_q", SEND_ERROR, { resolvedAt: at(7) });
+        const afterRestart = createList({ bb, store });
+        await bb.start();
+
+        expect((await afterRestart.items()).map((item) => [item.kind, item.text])).toEqual([
+          ["Interrupted", "Which database?"],
+        ]);
+      });
+
+      it("has no buttons to press for an answered item", async () => {
+        const { bb, list } = await startedWithOneThread();
+        bb.open(commandApproval("npm test", { id: "pint_c" }));
+        await bb.changeThread("thr_one");
+        bb.answerWhileHostAway("pint_c");
+        await bb.changeThread("thr_one");
+
+        expect(await list.press("pint_c", 0)).toEqual({
+          status: "error",
+          message: "This item is no longer in the list.",
+        });
+      });
+    });
+
     describe("an Interrupted notice has the rules of a notice", () => {
       async function interrupted() {
         const parts = await startedWithOneThread();

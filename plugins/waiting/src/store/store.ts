@@ -3,7 +3,8 @@ import type { KindLabel } from "../item.js";
 
 /**
  * One row of the copy of the open interactions (the `open_interactions`
- * table): an open interaction that the list shows.
+ * table): an open interaction that the list shows, or an answered one that
+ * bb has not ended yet.
  */
 export interface OpenInteractionRow {
   interactionId: string;
@@ -12,6 +13,13 @@ export interface OpenInteractionRow {
   textLine: string;
   /** When the interaction opened (`createdAt`), in milliseconds since the epoch. */
   openedAt: number;
+  /**
+   * The person answered, and bb has the status `resolving`: bb has not sent
+   * the answer to the agent yet. The list does not show the row. It reads the
+   * interaction again at each sync of its thread, until bb ends it
+   * (design/interaction-list.md, "What the list keeps").
+   */
+  answered: boolean;
 }
 
 /** What made a notice (design/interaction-list.md, "Notices"). */
@@ -81,6 +89,8 @@ export const MIGRATIONS: readonly string[] = [
     more_count INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
   )`,
+  // Gap 08: an answered interaction stays in the copy until bb ends it.
+  `ALTER TABLE open_interactions ADD COLUMN answered INTEGER NOT NULL DEFAULT 0`,
 ];
 
 interface OpenInteractionColumns {
@@ -89,6 +99,8 @@ interface OpenInteractionColumns {
   kind: KindLabel;
   text_line: string;
   opened_at: number;
+  /** SQLite has no boolean: 1 or 0. */
+  answered: number;
 }
 
 function fromColumns(record: OpenInteractionColumns): OpenInteractionRow {
@@ -98,6 +110,7 @@ function fromColumns(record: OpenInteractionColumns): OpenInteractionRow {
     kind: record.kind,
     textLine: record.text_line,
     openedAt: record.opened_at,
+    answered: record.answered === 1,
   };
 }
 
@@ -148,10 +161,10 @@ export function createSqliteStore(bb: BbPluginApi): Store {
       db()
         .prepare(
           `INSERT OR REPLACE INTO open_interactions
-             (interaction_id, thread_id, kind, text_line, opened_at)
-           VALUES (@interactionId, @threadId, @kind, @textLine, @openedAt)`,
+             (interaction_id, thread_id, kind, text_line, opened_at, answered)
+           VALUES (@interactionId, @threadId, @kind, @textLine, @openedAt, @answered)`,
         )
-        .run(row);
+        .run({ ...row, answered: row.answered ? 1 : 0 });
     },
     removeOpenInteraction(interactionId) {
       db().prepare("DELETE FROM open_interactions WHERE interaction_id = ?").run(interactionId);

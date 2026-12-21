@@ -456,6 +456,34 @@ describe("bb waiting list", () => {
     expect(JSON.parse(result.stdout)).toMatchObject([interrupted]);
   });
 
+  it("keeps an answered row in plugin storage, and makes a notice when bb could not send the answer (gap 08)", async () => {
+    const state = createBbState();
+    const { harness, listJson, emit } = await loadPlugin(state);
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    const interaction = commandApproval("npm test", { id: "pint_c", threadId: "thr_one" });
+    state.interactions.push(interaction);
+    await emit("interaction.pending", "thr_one");
+
+    // bb sets `resolving` first for each answer.
+    interaction.status = "resolving";
+    await emit("experimental_thread.events", "thr_one");
+    expect(await listJson()).toEqual([]);
+
+    const reloaded = (await harness.lifecycle.reload(plugin)).harness;
+    dispose = () => reloaded.lifecycle.dispose();
+    Object.assign(interaction, {
+      status: "interrupted",
+      statusReason: "Failed to deliver the answer: provider exited",
+      resolvedAt: Date.UTC(2026, 11, 21, 9, 7),
+    });
+    await reloaded.runService("start-sync").done;
+
+    const result = await reloaded.behavior.runCli(["list", "--json"]);
+    expect(JSON.parse(result.stdout)).toMatchObject([
+      { kind: "Interrupted", text: "npm test", since: "2026-12-21T09:07:00.000Z" },
+    ]);
+  });
+
   it("at the start, reads all threads of all projects, hidden and archived ones too", async () => {
     const { harness, state, listJson, start } = await loadPlugin();
     state.threads.set("thr_quiet", { id: "thr_quiet", title: "Nothing open" });

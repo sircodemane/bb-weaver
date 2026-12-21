@@ -58,7 +58,9 @@ export function createList({ bb, store }: ListParts): List {
   function currentItems(): Item[] {
     // A thread that the list did not read since the plugin started has no
     // names yet. Its sync at the start adds them.
-    const interactionItems = store.openInteractions().flatMap((row) => {
+    // An answered row is not shown: its item left at the answer.
+    const shownRows = store.openInteractions().filter((row) => !row.answered);
+    const interactionItems = shownRows.flatMap((row) => {
       const threadNames = names.get(row.threadId);
       const interaction = lastRead.get(row.interactionId);
       return threadNames && interaction ? [toItem(row, threadNames, interaction)] : [];
@@ -120,10 +122,12 @@ export function createList({ bb, store }: ListParts): List {
       return;
     }
     const openNow = thread.interactions.filter((each) => each.status === "pending");
-    const { ended } = compare(store.openInteractionsOf(threadId), openNow);
-    const interrupted = await interruptedEnds(threadId, ended);
+    // The rows that are no longer pending: the ends, and the answered rows
+    // that bb has not ended yet.
+    const { ended: notPending } = compare(store.openInteractionsOf(threadId), openNow);
+    const { answered, interrupted } = await readEnds(threadId, notPending);
     const lastTurn = await lastTurnOf(threadId, interrupted);
-    writeThread(thread, openNow, ended, interrupted, lastTurn);
+    writeThread(thread, openNow, notPending, answered, interrupted, lastTurn);
     syncedSinceStart.add(threadId);
     publish();
   }
@@ -155,28 +159,42 @@ export function createList({ bb, store }: ListParts): List {
   }
 
   /**
-   * The ends of the copy that make an "Interrupted" notice
-   * (design/interaction-list.md, "When bb ends an interaction"). The list
-   * reads each ended interaction again: bb returns it with its status and its
-   * status reason. If a read fails, the sync fails and writes nothing, so the
-   * next sync finds the end again.
+   * Reads again each row of the copy that is no longer pending
+   * (design/interaction-list.md, "The sync of a thread", step 5): bb returns
+   * it with its status and its status reason.
+   *
+   * - `answered`: the rows that bb still has as `resolving`. bb has not sent
+   *   the answer yet. They get the mark "answered", and make no end.
+   * - `interrupted`: the ends that make an "Interrupted" notice
+   *   ("When bb ends an interaction"). An answer that bb could not send is
+   *   one of them: its status reason is the text of the error.
+   *
+   * Each other row ended, and leaves the copy. If a read fails, the sync fails
+   * and writes nothing, so the next sync finds the end again.
    */
-  async function interruptedEnds(
+  async function readEnds(
     threadId: string,
-    ended: readonly OpenInteractionRow[],
-  ): Promise<InterruptedEnd[]> {
+    notPending: readonly OpenInteractionRow[],
+  ): Promise<{ answered: OpenInteractionRow[]; interrupted: InterruptedEnd[] }> {
     const foundAt = Date.now();
     const reads = await Promise.all(
-      ended.map((row) => bb.readInteraction(threadId, row.interactionId)),
+      notPending.map((row) => bb.readInteraction(threadId, row.interactionId)),
     );
-    return ended.flatMap((row, index) => {
+    const answered: OpenInteractionRow[] = [];
+    const interrupted: InterruptedEnd[] = [];
+    notPending.forEach((row, index) => {
       const interaction = reads[index] ?? null;
-      if (interaction === null || endGroup(interaction) === "leaves") return [];
+      if (interaction?.status === "resolving") {
+        answered.push(row);
+        return;
+      }
+      if (interaction === null || endGroup(interaction) === "leaves") return;
       // bb 0.52.0 sets `resolvedAt` at each end. If a later bb does not, the
       // age starts when the list found the end.
       const endedAt = interaction.resolvedAt ?? foundAt;
-      return [{ textLine: row.textLine, openedAt: row.openedAt, endedAt }];
+      interrupted.push({ textLine: row.textLine, openedAt: row.openedAt, endedAt });
     });
+    return { answered, interrupted };
   }
 
   /** The thread was deleted: its items leave, also its notice. */
@@ -212,13 +230,15 @@ export function createList({ bb, store }: ListParts): List {
 
   /**
    * Writes the changes of the thread to the copy and to its notice, in one
-   * transaction. A notice and an end from before `lastTurn` leave (see
-   * `lastTurnOf`).
+   * transaction. Of the rows that are no longer pending, the answered rows
+   * stay with the mark "answered", and the others leave. A notice and an end
+   * from before `lastTurn` leave (see `lastTurnOf`).
    */
   function writeThread(
     thread: BbThread,
     openNow: readonly BbInteraction[],
-    ended: readonly OpenInteractionRow[],
+    notPending: readonly OpenInteractionRow[],
+    answered: readonly OpenInteractionRow[],
     interrupted: readonly InterruptedEnd[],
     lastTurn: number | null,
   ): void {
@@ -243,9 +263,17 @@ export function createList({ bb, store }: ListParts): List {
           kind: kindLabel(interaction),
           textLine: kept && !toolCall ? kept.textLine : textLine(interaction, toolCall),
           openedAt: interaction.createdAt,
+          answered: false,
         });
       }
-      for (const row of ended) store.removeOpenInteraction(row.interactionId);
+      const answeredIds = new Set(answered.map((row) => row.interactionId));
+      for (const row of notPending) {
+        if (answeredIds.has(row.interactionId)) {
+          store.writeOpenInteraction({ ...row, answered: true });
+        } else {
+          store.removeOpenInteraction(row.interactionId);
+        }
+      }
       // Read in the transaction: the agent can make a notice while the list
       // reads bb. That notice is newer than the last turn, so it stays.
       const current = store.noticeOf(threadId);
@@ -257,7 +285,8 @@ export function createList({ bb, store }: ListParts): List {
       );
       if (notice !== null && notice !== keptNotice) store.writeNotice(notice);
     });
-    for (const row of ended) lastRead.delete(row.interactionId);
+    // An answered row has no item, so `press` finds nothing for it.
+    for (const row of notPending) lastRead.delete(row.interactionId);
     for (const interaction of openNow) lastRead.set(interaction.id, interaction);
   }
 
