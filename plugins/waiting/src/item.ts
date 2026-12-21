@@ -1,14 +1,18 @@
 /**
- * The label of the kind of an item, as the person sees it
+ * The labels of the kinds of an item, as the person sees them
  * (design/interaction-list.md, "Items" and "A notice in the list").
  */
-export type KindLabel =
-  | "Approval"
-  | "Plan"
-  | "Question"
-  | "Input request"
-  | "Notice"
-  | "Interrupted";
+export const KIND_LABELS = [
+  "Approval",
+  "Plan",
+  "Question",
+  "Input request",
+  "Notice",
+  "Interrupted",
+] as const;
+
+/** The label of the kind of an item. */
+export type KindLabel = (typeof KIND_LABELS)[number];
 
 /**
  * One item of the interaction list: one open interaction, or one notice

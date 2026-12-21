@@ -13,17 +13,27 @@
     "branding": {
       "icon": "Hourglass"
     },
-    "server": "./server.ts"
+    "server": "./server.ts",
+    "app": "./app.tsx"
   },
   "scripts": {
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
     "@get-bb/plugin-sdk": "0.6.255",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/better-sqlite3": "^9.6.0",
     "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "better-sqlite3": "^13.0.3",
     "cron-parser": "^5.11.0",
-    "hono": "^4.13.27"
+    "hono": "^4.13.27",
+    "jsdom": "^31.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

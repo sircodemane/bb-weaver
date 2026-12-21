@@ -29,11 +29,12 @@ A new plugin needs only a new folder. Do not change the root setup.
 1. Make `plugins/<name>/`.
 2. Add `plugins/<name>/package.json`:
    - `"name": "weaver-<name>"`. bb makes the plugin ID from the package name. Do not start a name with `bb--`, because bb reserves that prefix.
-   - A `bb` block with `name`, `description`, `branding` and `server` (see `plugins/waiting/package.json`).
+   - A `bb` block with `name`, `description`, `branding` and `server`, and `app` when the plugin has an app part (see `plugins/waiting/package.json`).
    - `"scripts": { "typecheck": "tsc -p ." }`.
-   - In `devDependencies`: `@get-bb/plugin-sdk` at the version that bb 0.52.0 pins (`0.6.255`), with `@types/react`, `better-sqlite3`, `@types/better-sqlite3`, `cron-parser` and `hono`. The SDK types and its test harness need these.
-3. Add `plugins/<name>/tsconfig.json`, which extends `../../tsconfig.base.json`.
-4. Put the tests next to the code, as `*.test.ts`. The root test run finds them.
+   - In `devDependencies`: `@get-bb/plugin-sdk` at the version that bb 0.52.0 pins (`0.6.255`), with `@types/react`, `better-sqlite3`, `@types/better-sqlite3`, `cron-parser` and `hono`. The SDK types and its test harness need these. A plugin with an app part also needs `react`, `react-dom`, `@types/react-dom`, `@testing-library/react`, `@testing-library/dom` and `jsdom` for the tests of the app. bb gives React to the app at runtime, so these stay dev dependencies.
+   - In `dependencies`: each package that the plugin imports at runtime and that bb does not give, for example `zod`.
+3. Add `plugins/<name>/tsconfig.json`, which extends `../../tsconfig.base.json`. Include `*.tsx` when the plugin has an app part.
+4. Put the tests next to the code, as `*.test.ts`, or `*.test.tsx` for the app part. The root test run finds them. A test of the app part starts with `// @vitest-environment jsdom`.
 5. Run `npm install` at the root, then `npm test` and `npm run typecheck`.
 
 ## Install one plugin into bb

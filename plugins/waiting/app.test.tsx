@@ -1,0 +1,357 @@
+// @vitest-environment jsdom
+import type { ExperimentalThreadActionTabProps } from "@get-bb/plugin-sdk/app";
+import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import type { ComponentType } from "react";
+import { cleanup } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LIST_CHANNEL } from "./src/channel.js";
+import type { Item } from "./src/item.js";
+
+const app = await loadPluginApp(() => import("./app.js"));
+
+function item(overrides: Partial<Item> = {}): Item {
+  return {
+    id: "pint_q",
+    threadId: "thr_one",
+    project: "bb-weaver",
+    threadTitle: "Add the sync",
+    parentThreadTitle: null,
+    kind: "Question",
+    since: "2026-12-20T12:00:00.000Z",
+    text: "Which database?",
+    ...overrides,
+  };
+}
+
+/** The navigation page: the list as a page, and its entry. */
+const page = () => {
+  const registration = app.navPanels[0];
+  if (!registration) throw new Error("The plugin registers no navPanel.");
+  return registration;
+};
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("the page Waiting for you", () => {
+  it("shows the count and each item on two lines, the oldest first", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 11, 20, 12, 4, 30));
+    const items = [
+      item({
+        id: "pint_q",
+        threadTitle: "Fix the docs",
+        since: "2026-12-20T10:00:00.000Z",
+      }),
+      item({
+        id: "pint_c",
+        threadId: "thr_child",
+        threadTitle: "Write the sync",
+        parentThreadTitle: "Build the list",
+        kind: "Approval",
+        since: "2026-12-20T12:00:00.000Z",
+        text: "npm test -- --watch",
+      }),
+    ];
+
+    const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => items } });
+
+    expect(await slot.findByRole("heading", { name: /2 items/ })).toBeTruthy();
+    const rows = slot.getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/bb-weaver.*Fix the docs.*2h.*Question.*Which database\?/),
+      expect.stringMatching(
+        /bb-weaver.*Build the list › Write the sync.*4m.*Approval.*npm test -- --watch/,
+      ),
+    ]);
+    expect(slot.inspection.rpcCalls.map((call) => call.method)).toEqual(["items"]);
+  });
+
+  it("takes each new list from the realtime channel", async () => {
+    const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => [item()] } });
+    await slot.findByRole("heading", { name: "1 item" });
+
+    await slot.behavior.emitRealtime(LIST_CHANNEL, [
+      item(),
+      item({ id: "pint_c", kind: "Approval", text: "npm test" }),
+    ]);
+
+    expect(slot.getByRole("heading", { name: "2 items" })).toBeTruthy();
+    await slot.behavior.emitRealtime(LIST_CHANNEL, []);
+    expect(slot.getByRole("heading", { name: "0 items" })).toBeTruthy();
+    expect(slot.getByText("Nothing waits for you.")).toBeTruthy();
+    expect(slot.inspection.rpcCalls.map((call) => call.method)).toEqual(["items"]);
+  });
+
+  it("reads the items again after a reconnect", async () => {
+    let onServer = [item()];
+    const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => onServer } });
+    await slot.findByRole("heading", { name: "1 item" });
+
+    await slot.behavior.setRealtimeConnectionState("reconnecting");
+    // A signal that bb sent while the window was disconnected is lost.
+    onServer = [];
+    await slot.behavior.setRealtimeConnectionState("connected");
+
+    expect(await slot.findByRole("heading", { name: "0 items" })).toBeTruthy();
+    expect(slot.inspection.rpcCalls.map((call) => call.method)).toEqual(["items", "items"]);
+  });
+
+  it("Open shows the thread of the item and calls the RPC open", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      { rpc: { items: () => [item({ id: "pint_q", threadId: "thr_one" })], open: () => null } },
+    );
+
+    (await slot.findByRole("button", { name: "Open Add the sync" })).click();
+
+    expect(slot.inspection.navigateCalls).toEqual([
+      expect.objectContaining({ method: "toThread", threadId: "thr_one" }),
+    ]);
+    await vi.waitFor(() =>
+      expect(slot.inspection.rpcCalls.at(-1)).toMatchObject({
+        method: "open",
+        input: { itemId: "pint_q" },
+      }),
+    );
+  });
+});
+
+describe("the entry Waiting for you in bb's navigation", () => {
+  /** Draws what the badge hook of the entry returns, as bb's navigation does. */
+  function Badge() {
+    const useBadge = page().experimental_useBadge;
+    if (!useBadge) throw new Error("The entry has no badge hook.");
+    return <output>{JSON.stringify(useBadge())}</output>;
+  }
+
+  it("shows the count of the items", async () => {
+    const slot = renderSlot(
+      { component: Badge },
+      {},
+      { rpc: { items: () => [item(), item({ id: "pint_c" })] } },
+    );
+
+    expect(await slot.findByText(/"count":2/)).toBeTruthy();
+    expect(JSON.parse(slot.getByRole("status").textContent ?? "")).toEqual({
+      count: 2,
+      label: "2 items wait for you",
+    });
+  });
+
+  it("shows no count when the list is empty", async () => {
+    const slot = renderSlot({ component: Badge }, {}, { rpc: { items: () => [item()] } });
+    await slot.findByText(/"count":1/);
+
+    await slot.behavior.emitRealtime(LIST_CHANNEL, []);
+
+    expect(slot.getByRole("status").textContent).toBe("null");
+  });
+});
+
+/** The tab "Waiting for you" in the side panel of a thread. */
+const tab = () => {
+  const registration = app.tabs.find((each) => each.id === "waiting");
+  if (registration?.context.kind !== "thread") {
+    throw new Error("The plugin registers no thread tab `waiting`.");
+  }
+  return registration as typeof registration & {
+    component: ComponentType<ExperimentalThreadActionTabProps>;
+  };
+};
+
+describe("the tab Waiting for you in the side panel of a thread", () => {
+  it("is a thread tab with the name Waiting for you", () => {
+    expect(tab()).toMatchObject({ context: { kind: "thread" }, title: "Waiting for you" });
+  });
+
+  it("keeps the items of the thread on the screen, with the mark this thread", async () => {
+    const items = [
+      item({ id: "pint_here", threadId: "thr_here", threadTitle: "This one" }),
+      item({ id: "pint_other", threadId: "thr_other", threadTitle: "Another one" }),
+    ];
+
+    const slot = renderSlot(
+      tab(),
+      { threadId: "thr_here", environment: null, params: null },
+      { rpc: { items: () => items } },
+    );
+
+    const [here, other] = await slot.findAllByRole("listitem");
+    expect(here?.textContent).toMatch(/This one.*this thread/);
+    expect(other?.textContent).toMatch(/Another one/);
+    expect(other?.textContent).not.toMatch(/this thread/);
+  });
+});
+
+describe("the page has no thread on the screen", () => {
+  it("marks no item with this thread", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      { rpc: { items: () => [item()] }, context: { threadId: "thr_one" } },
+    );
+
+    const [only] = await slot.findAllByRole("listitem");
+    expect(only?.textContent).not.toMatch(/this thread/);
+  });
+});
+
+/** The row "Waiting for you" on a thread screen: in the card, and in the context row. */
+const row = () => {
+  const registration = app.threadContextItems.find((each) => each.id === "waiting");
+  if (!registration) throw new Error("The plugin registers no thread context item `waiting`.");
+  return registration;
+};
+
+/** The side panel of the thread, with the tab of the list open and selected. */
+const panelWithTheTab = {
+  open: true,
+  selectedKey: "tab-waiting",
+  tabs: [
+    {
+      key: "tab-waiting",
+      title: "Waiting for you",
+      status: null,
+      closable: true,
+      detail: {
+        kind: "plugin" as const,
+        pluginId: "test-plugin",
+        tab: { id: "waiting", context: { kind: "thread" as const }, availability: "action" as const },
+        params: null,
+      },
+    },
+  ],
+};
+
+const threadProps = { threadId: "thr_here", projectId: "prj_weaver", environment: null };
+
+describe("the row Waiting for you in the thread context card", () => {
+  const cardRow = () => {
+    const card = row().card;
+    if (card?.kind !== "row") throw new Error("The item has no card row.");
+    return card;
+  };
+
+  it("is above the rows that bb puts in the card", () => {
+    expect(row().group < "1_thread").toBe(true);
+  });
+
+  it("shows Waiting for you and the count", async () => {
+    const slot = renderSlot(cardRow(), threadProps, {
+      rpc: { items: () => [item(), item({ id: "pint_c" })] },
+    });
+
+    const button = await slot.findByRole("button", { name: /Waiting for you/ });
+    expect(button.textContent).toMatch(/Waiting for you.*2/);
+  });
+
+  it("does not show when the list is empty", async () => {
+    const slot = renderSlot(cardRow(), threadProps, { rpc: { items: () => [] } });
+    await vi.waitFor(() => expect(slot.inspection.rpcCalls).toHaveLength(1));
+
+    expect(slot.container.textContent).toBe("");
+  });
+
+  it("opens the list in a side-panel tab named Waiting for you", async () => {
+    const slot = renderSlot(cardRow(), threadProps, {
+      rpc: { items: () => [item()] },
+      experimental_panel: { openTab: () => true },
+    });
+
+    (await slot.findByRole("button", { name: /Waiting for you/ })).click();
+
+    expect(slot.inspection.experimental_panelCalls).toEqual([
+      {
+        method: "openTab",
+        options: {
+          tab: { id: "waiting", context: { kind: "thread" }, availability: "action" },
+          title: "Waiting for you",
+        },
+      },
+    ]);
+  });
+
+  it("closes the tab at a second click", async () => {
+    const slot = renderSlot(cardRow(), threadProps, {
+      rpc: { items: () => [item()] },
+      experimental_panel: { closeTab: () => true },
+      experimental_panelTabs: panelWithTheTab,
+    });
+
+    (await slot.findByRole("button", { name: /Waiting for you/ })).click();
+
+    expect(slot.inspection.experimental_panelCalls).toEqual([
+      { method: "closeTab", key: "tab-waiting" },
+    ]);
+  });
+
+  it("selects the tab when it is open behind another tab", async () => {
+    const slot = renderSlot(cardRow(), threadProps, {
+      rpc: { items: () => [item()] },
+      experimental_panel: { openTab: () => true },
+      experimental_panelTabs: { ...panelWithTheTab, selectedKey: "tab-info" },
+    });
+
+    (await slot.findByRole("button", { name: /Waiting for you/ })).click();
+
+    expect(slot.inspection.experimental_panelCalls.map((call) => call.method)).toEqual(["openTab"]);
+  });
+});
+
+describe("the row Waiting for you in the context row above the message box", () => {
+  const banner = () => {
+    const part = row().banner;
+    if (!part) throw new Error("The item has no banner part.");
+    return part;
+  };
+
+  /** Draws what `useVisible` of the banner returns, as bb does for each thread. */
+  function Visible() {
+    const useVisible = banner().useVisible;
+    if (!useVisible) throw new Error("The banner has no useVisible.");
+    return <output>{String(useVisible(threadProps))}</output>;
+  }
+
+  const segmentProps = {
+    ...threadProps,
+    segments: [{ key: "test-plugin/waiting", pluginId: "test-plugin" }],
+    isExpanded: false,
+    onToggle: () => {},
+    toggleRef: () => {},
+    collapseRef: () => {},
+  };
+
+  it("shows when the list has items", async () => {
+    const slot = renderSlot({ component: Visible }, {}, { rpc: { items: () => [item()] } });
+
+    expect(await slot.findByText("true")).toBeTruthy();
+  });
+
+  it("is hidden when the list is empty", async () => {
+    const slot = renderSlot({ component: Visible }, {}, { rpc: { items: () => [item()] } });
+    await slot.findByText("true");
+
+    await slot.behavior.emitRealtime(LIST_CHANNEL, []);
+
+    expect(slot.getByRole("status").textContent).toBe("false");
+  });
+
+  it("shows Waiting for you and the count, and a click opens the tab", async () => {
+    const slot = renderSlot({ component: banner().summary }, segmentProps, {
+      rpc: { items: () => [item(), item({ id: "pint_c" }), item({ id: "pint_p" })] },
+      experimental_panel: { openTab: () => true },
+    });
+
+    const button = await slot.findByRole("button", { name: /Waiting for you/ });
+    expect(button.textContent).toMatch(/Waiting for you.*3/);
+    button.click();
+
+    expect(slot.inspection.experimental_panelCalls).toMatchObject([
+      { method: "openTab", options: { tab: { id: "waiting" }, title: "Waiting for you" } },
+    ]);
+  });
+});

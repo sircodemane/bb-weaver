@@ -6,6 +6,8 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createBbAdapter } from "./src/bb/bb-adapter.js";
 import { waitingCli } from "./src/cli.js";
 import { createList } from "./src/list.js";
+import { publishChanges } from "./src/realtime.js";
+import { registerRpc } from "./src/rpc.js";
 import { createSqliteStore } from "./src/store/store.js";
 
 export default async function plugin(bb: BbPluginApi) {
@@ -15,4 +17,6 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   bb.cli.register(waitingCli(list));
+  registerRpc(bb, list);
+  publishChanges(bb, list);
 }

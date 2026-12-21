@@ -1,6 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BbInteraction } from "./src/bb/bb-adapter.js";
+import { LIST_CHANNEL } from "./src/channel.js";
 import { commandApproval, question } from "./src/bb/fake-interactions.js";
 import plugin from "./server.js";
 
@@ -105,6 +106,48 @@ describe("bb waiting list", () => {
     };
     return { harness, state, listJson, emit, start };
   }
+
+  it("gives the items to the app with the RPC `items`", async () => {
+    const { harness, state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    state.interactions.push(question(["Which database?"], { id: "pint_q", threadId: "thr_one" }));
+    await emit("interaction.pending", "thr_one");
+
+    const items = await harness.behavior.callRpc("items", null);
+
+    expect(items).toEqual(await listJson());
+    expect(items).toMatchObject([{ id: "pint_q", text: "Which database?" }]);
+  });
+
+  it("keeps an interaction in the list after the RPC `open`", async () => {
+    const { harness, state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    state.interactions.push(question(["Which database?"], { id: "pint_q", threadId: "thr_one" }));
+    await emit("interaction.pending", "thr_one");
+
+    expect(await harness.behavior.callRpc("open", { itemId: "pint_q" })).toBeNull();
+
+    expect((await listJson()).map((item) => item.id)).toEqual(["pint_q"]);
+  });
+
+  it("publishes the full list on one realtime channel at each change", async () => {
+    const { harness, state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    state.threads.set("thr_two", { id: "thr_two", title: "Fix the docs" });
+    const first = question(["Which database?"], { id: "pint_q", threadId: "thr_one" });
+    state.interactions.push(first);
+    await emit("interaction.pending", "thr_one");
+    state.interactions.push(commandApproval("npm test", { id: "pint_c", threadId: "thr_two" }));
+    await emit("interaction.pending", "thr_two");
+    const fullList = await listJson();
+    first.status = "resolved";
+    await emit("experimental_thread.events", "thr_one");
+
+    const signals = harness.inspection.realtimeSignals;
+    expect(signals.map((signal) => signal.channel)).toEqual([LIST_CHANNEL, LIST_CHANNEL, LIST_CHANNEL]);
+    expect(signals[1]?.payload).toEqual(fullList);
+    expect(signals[2]?.payload).toEqual(await listJson());
+  });
 
   it("registers the command `bb waiting`", async () => {
     const { harness } = await loadPlugin();

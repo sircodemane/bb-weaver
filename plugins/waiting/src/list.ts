@@ -147,7 +147,9 @@ export function createList({ bb, store }: ListParts): List {
       };
     },
     addNotice: async () => notBuilt("addNotice"),
-    open: async () => notBuilt("open"),
+    // For an interaction, `open` does nothing. The list has no notices yet:
+    // `open` removes the notice of the item when notices come.
+    open: async () => {},
     clear: async () => notBuilt("clear"),
     press: async () => notBuilt("press"),
   };
