@@ -86,6 +86,12 @@ export interface BbAdapter {
   /** The thread, or `null` when bb finds no thread (HTTP 404). */
   readThread(threadId: string): Promise<BbThread | null>;
   /**
+   * The interaction, also after its end, with its status, its status reason
+   * and `resolvedAt` (`interactions.get`). `null` when bb finds none (HTTP
+   * 404), for example in a deleted thread.
+   */
+  readInteraction(threadId: string, interactionId: string): Promise<BbInteraction | null>;
+  /**
    * The `turn/started` events of the thread (`threads.events.list`), the
    * newest first, also the turns of subagents. It reads the timeline one page
    * at a time, only as far as the caller iterates. It gives no events when bb
@@ -243,6 +249,15 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
         };
       } catch (error) {
         // A deleted thread, or a thread of a deleted project.
+        if (isNotFound(error)) return null;
+        throw error;
+      }
+    },
+
+    async readInteraction(threadId, interactionId) {
+      try {
+        return await bb.sdk.threads.interactions.get({ threadId, interactionId });
+      } catch (error) {
         if (isNotFound(error)) return null;
         throw error;
       }

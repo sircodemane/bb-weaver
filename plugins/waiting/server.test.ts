@@ -130,6 +130,15 @@ function createBbState() {
             interaction.resolution = resolution as never;
             return interaction;
           },
+          // bb returns an interaction also after its end, with no filter on
+          // the status.
+          get: ({ threadId, interactionId }: { threadId: string; interactionId: string }) => {
+            const interaction = interactions.find(
+              (each) => each.id === interactionId && each.threadId === threadId,
+            );
+            if (!threads.has(threadId) || !interaction) throw notFound();
+            return interaction;
+          },
           list: ({ threadId }: { threadId: string }) => {
             if (!threads.has(threadId)) throw notFound();
             return interactions.filter(
@@ -414,6 +423,39 @@ describe("bb waiting list", () => {
     expect(await listJson()).toEqual([]);
   });
 
+  it("makes an Interrupted notice when bb interrupts a question, and keeps it across a reload", async () => {
+    const state = createBbState();
+    const { harness, listJson, emit } = await loadPlugin(state);
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    const interaction = question(["Which database?"], { id: "pint_q", threadId: "thr_one" });
+    state.interactions.push(interaction);
+    await emit("interaction.pending", "thr_one");
+
+    // bb 0.52.0 sets `resolvedAt` at each end (`updatePendingInteractionTerminalState`).
+    Object.assign(interaction, {
+      status: "interrupted",
+      statusReason: "Host daemon restarted while awaiting user interaction",
+      resolvedAt: Date.UTC(2026, 11, 21, 9, 5),
+    });
+    await emit("experimental_thread.events", "thr_one");
+
+    const interrupted = {
+      kind: "Interrupted",
+      text: "Which database?",
+      since: "2026-12-21T09:05:00.000Z",
+    };
+    expect(await listJson()).toMatchObject([interrupted]);
+    expect(harness.sdk.callsTo("threads.interactions.get")).toEqual([
+      [{ threadId: "thr_one", interactionId: "pint_q" }],
+    ]);
+
+    const reloaded = (await harness.lifecycle.reload(plugin)).harness;
+    dispose = () => reloaded.lifecycle.dispose();
+    await reloaded.runService("start-sync").done;
+    const result = await reloaded.behavior.runCli(["list", "--json"]);
+    expect(JSON.parse(result.stdout)).toMatchObject([interrupted]);
+  });
+
   it("at the start, reads all threads of all projects, hidden and archived ones too", async () => {
     const { harness, state, listJson, start } = await loadPlugin();
     state.threads.set("thr_quiet", { id: "thr_quiet", title: "Nothing open" });
@@ -613,7 +655,13 @@ describe("bb waiting list", () => {
         { threadId: "thr_one" },
       );
 
-      const reads = ["threads.get", "threads.list", "threads.interactions.list", "projects.get"];
+      const reads = [
+        "threads.get",
+        "threads.list",
+        "threads.interactions.list",
+        "threads.events.list",
+        "projects.get",
+      ];
       expect(harness.sdk.calls.map((call) => call.path).filter((path) => !reads.includes(path)))
         .toEqual([]);
     });

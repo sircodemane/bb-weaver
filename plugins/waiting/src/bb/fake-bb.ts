@@ -43,6 +43,11 @@ export interface FakeBb extends BbAdapter {
   resolutionOf(interactionId: string): BbResolution | null;
   /** bb keeps the answer until the host connects (status `resolving`). */
   answerWhileHostAway(interactionId: string): void;
+  /**
+   * bb ends the interaction that nobody answered (status `interrupted`), with
+   * its status reason. It sends no event. By default, `resolvedAt` is the current time.
+   */
+  interrupt(interactionId: string, statusReason: string, options?: InterruptOptions): void;
   /** Deletes the thread: bb then finds no thread (HTTP 404). */
   deleteThread(threadId: string): void;
   /**
@@ -62,6 +67,11 @@ export interface FakeBb extends BbAdapter {
    * event, and sends `thread.active`.
    */
   startTurn(threadId: string): Promise<void>;
+}
+
+export interface InterruptOptions {
+  /** The time of the end that bb keeps, or `null` when it keeps none. */
+  resolvedAt?: number | null;
 }
 
 export interface TurnStartOptions {
@@ -139,6 +149,12 @@ export function createFakeBb(): FakeBb {
     resolutionOf: (interactionId) =>
       (find(interactionId).resolution as BbResolution | null) ?? null,
     answerWhileHostAway: (interactionId) => setStatus(interactionId, "resolving"),
+    interrupt(interactionId, statusReason, { resolvedAt = Date.now() } = {}) {
+      const interaction = find(interactionId);
+      interaction.status = "interrupted";
+      interaction.statusReason = statusReason;
+      interaction.resolvedAt = resolvedAt;
+    },
     deleteThread(threadId) {
       threads.delete(threadId);
     },
@@ -173,6 +189,14 @@ export function createFakeBb(): FakeBb {
       const result = readNow(threadId);
       await hold;
       return result;
+    },
+    async readInteraction(threadId, interactionId) {
+      // bb finds no interaction (HTTP 404) in a deleted thread.
+      if (!threads.has(threadId)) return null;
+      const interaction = interactions.find(
+        (each) => each.id === interactionId && each.threadId === threadId,
+      );
+      return interaction ? structuredClone(interaction) : null;
     },
     async *turnStarts(threadId) {
       // bb finds no thread (HTTP 404): no events.

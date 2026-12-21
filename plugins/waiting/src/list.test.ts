@@ -754,6 +754,312 @@ describe("the interaction list", () => {
     });
   });
 
+  describe("when bb ends an interaction", () => {
+    const MINUTE = 60 * 1000;
+    const at = (minute: number) => Date.UTC(2026, 11, 21, 9, minute);
+    const iso = (minute: number) => new Date(at(minute)).toISOString();
+    const HOST_RESTART = "Host daemon restarted while awaiting user interaction";
+
+    async function startedWithOneThread() {
+      const parts = setup();
+      parts.bb.addThread({ id: "thr_one", project: "bb-weaver", title: "Add the sync" });
+      await parts.bb.start();
+      const shown = async () =>
+        (await parts.list.items()).map((item) => [item.kind, item.text, item.since]);
+      return { ...parts, shown };
+    }
+
+    it("makes an Interrupted notice when bb interrupts a question of an agent", async () => {
+      const { bb, list } = await startedWithOneThread();
+      bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(0) }));
+      await bb.changeThread("thr_one");
+
+      bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+      await bb.changeThread("thr_one");
+
+      expect(await list.items()).toEqual([
+        {
+          id: expect.any(String),
+          threadId: "thr_one",
+          project: "bb-weaver",
+          threadTitle: "Add the sync",
+          parentThreadTitle: null,
+          kind: "Interrupted",
+          since: iso(5),
+          text: "Which database?",
+          buttons: [],
+        },
+      ]);
+    });
+
+    it("removes the item, with no notice, when the person stops the thread or the agent stops waiting", async () => {
+      const { bb, list } = await startedWithOneThread();
+      bb.open(question(["Which database?"], { id: "pint_q" }));
+      bb.open(commandApproval("npm test", { id: "pint_c" }));
+      await bb.changeThread("thr_one");
+
+      bb.interrupt("pint_q", "Thread stopped by user request");
+      bb.interrupt("pint_c", "The agent stopped waiting for this answer");
+      await bb.changeThread("thr_one");
+
+      expect(await list.items()).toEqual([]);
+    });
+
+    it("removes the item of a plugin request, with no notice, for each end", async () => {
+      const { bb, list } = await startedWithOneThread();
+      bb.open(pluginRequest("Merge the docs branch?", { id: "pint_p" }));
+      await bb.changeThread("thr_one");
+
+      bb.interrupt("pint_p", "server-restarted");
+      await bb.changeThread("thr_one");
+
+      expect(await list.items()).toEqual([]);
+    });
+
+    it("shows the oldest interrupted interaction and +N more, in one sync or in different syncs", async () => {
+      const inOne = await startedWithOneThread();
+      const inMany = await startedWithOneThread();
+      for (const { bb } of [inOne, inMany]) {
+        bb.open(commandApproval("npm test", { id: "pint_c", createdAt: at(2) }));
+        bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(1) }));
+        bb.open(planApproval("Add the sync", { id: "pint_p", createdAt: at(3) }));
+        await bb.changeThread("thr_one");
+      }
+
+      for (const id of ["pint_c", "pint_q", "pint_p"]) {
+        inOne.bb.interrupt(id, HOST_RESTART, { resolvedAt: at(10) });
+      }
+      await inOne.bb.changeThread("thr_one");
+      for (const id of ["pint_p", "pint_c", "pint_q"]) {
+        inMany.bb.interrupt(id, HOST_RESTART, { resolvedAt: at(10) });
+        await inMany.bb.changeThread("thr_one");
+      }
+
+      const expected = [["Interrupted", "Which database?  +2 more", iso(10)]];
+      expect(await inOne.shown()).toEqual(expected);
+      expect(await inMany.shown()).toEqual(expected);
+    });
+
+    it("keeps the other items of the thread while the notice shows", async () => {
+      const { bb, shown } = await startedWithOneThread();
+      bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(0) }));
+      bb.open(commandApproval("npm test", { id: "pint_c", createdAt: at(1) }));
+      await bb.changeThread("thr_one");
+
+      bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+      await bb.changeThread("thr_one");
+
+      expect((await shown()).map(([kind, text]) => [kind, text])).toEqual([
+        ["Approval", "npm test"],
+        ["Interrupted", "Which database?"],
+      ]);
+    });
+
+    it("moves the age earlier when it finds an earlier end later", async () => {
+      const { bb, shown } = await startedWithOneThread();
+      bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(1) }));
+      bb.open(commandApproval("npm test", { id: "pint_c", createdAt: at(2) }));
+      await bb.changeThread("thr_one");
+
+      bb.interrupt("pint_c", HOST_RESTART, { resolvedAt: at(20) });
+      await bb.changeThread("thr_one");
+      bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(10) });
+      await bb.changeThread("thr_one");
+
+      expect(await shown()).toEqual([
+        ["Interrupted", "Which database?  +1 more", iso(10)],
+      ]);
+    });
+
+    it("ages the notice from the time the list found the end when bb sets no resolvedAt", async () => {
+      const { bb, shown } = await startedWithOneThread();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(0) }));
+      await bb.changeThread("thr_one");
+
+      bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: null });
+      vi.setSystemTime(at(30));
+      await bb.changeThread("thr_one");
+
+      expect(await shown()).toEqual([
+        ["Interrupted", "Which database?", iso(30)],
+      ]);
+    });
+
+    it("replaces a notice from make_notice, and make_notice does not replace it", async () => {
+      const { bb, list, shown } = await startedWithOneThread();
+      bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(0) }));
+      await bb.changeThread("thr_one");
+      await list.addNotice("thr_one", "The sync is done.");
+
+      bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+      await bb.changeThread("thr_one");
+      await list.addNotice("thr_one", "The docs are fixed.");
+
+      expect(await shown()).toEqual([
+        ["Interrupted", "Which database?", iso(5)],
+      ]);
+    });
+
+    it("keeps the item and loses no end when the write of the notice fails", async () => {
+      const { bb, store, shown } = await startedWithOneThread();
+      bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(0) }));
+      await bb.changeThread("thr_one");
+      const writeNotice = store.writeNotice;
+      store.writeNotice = () => {
+        throw new Error("The disk is full.");
+      };
+
+      bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+      await expect(bb.changeThread("thr_one")).rejects.toThrow("The disk is full.");
+      expect((await shown()).map(([kind]) => kind)).toEqual(["Question"]);
+
+      store.writeNotice = writeNotice;
+      await bb.changeThread("thr_one");
+      expect((await shown()).map(([kind]) => kind)).toEqual(["Interrupted"]);
+    });
+
+    it("makes no notice when a new turn starts while the sync reads bb", async () => {
+      const { bb, list } = await startedWithOneThread();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(0) }));
+      await bb.changeThread("thr_one");
+      bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+
+      // The sync reads bb and waits; then the person tries the thread again.
+      const release = bb.holdNextRead();
+      const sync = bb.changeThread("thr_one");
+      vi.setSystemTime(at(10));
+      await bb.startTurn("thr_one");
+      release();
+      await sync;
+
+      expect(await list.items()).toEqual([]);
+    });
+
+    describe("an Interrupted notice has the rules of a notice", () => {
+      async function interrupted() {
+        const parts = await startedWithOneThread();
+        parts.bb.open(question(["Which database?"], { id: "pint_q" }));
+        await parts.bb.changeThread("thr_one");
+        parts.bb.interrupt("pint_q", HOST_RESTART);
+        await parts.bb.changeThread("thr_one");
+        const [notice] = await parts.list.items();
+        if (!notice) throw new Error("No notice.");
+        return { ...parts, notice };
+      }
+
+      it("Open removes it", async () => {
+        const { list, notice } = await interrupted();
+        await list.open(notice.id);
+        expect(await list.items()).toEqual([]);
+      });
+
+      it("Clear removes it", async () => {
+        const { list, notice } = await interrupted();
+        expect(await list.clear(notice.id)).toBe(true);
+        expect(await list.items()).toEqual([]);
+      });
+
+      it("a new turn of its thread removes it", async () => {
+        const { bb, list } = await interrupted();
+        await bb.startTurn("thr_one");
+        expect(await list.items()).toEqual([]);
+      });
+
+      it("stays after a restart of the plugin", async () => {
+        const { bb, store } = await interrupted();
+        const afterRestart = createList({ bb, store });
+        await bb.start();
+        expect((await afterRestart.items()).map((item) => item.kind)).toEqual(["Interrupted"]);
+      });
+    });
+
+    describe("when the plugin starts", () => {
+      /** A question opens at minute 0; then the plugin stops. */
+      async function questionThenStop() {
+        const parts = await startedWithOneThread();
+        parts.bb.writeTurnStart("thr_one", { createdAt: at(0) - MINUTE });
+        parts.bb.open(question(["Which database?"], { id: "pint_q", createdAt: at(0) }));
+        await parts.bb.changeThread("thr_one");
+        const restart = async () => {
+          const afterRestart = createList({ bb: parts.bb, store: parts.store });
+          await parts.bb.start();
+          return { list: afterRestart, items: await afterRestart.items() };
+        };
+        return { ...parts, restart };
+      }
+
+      it("makes an Interrupted notice for an end while the plugin was not loaded", async () => {
+        const { bb, restart } = await questionThenStop();
+
+        bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+
+        expect((await restart()).items.map((item) => [item.kind, item.text])).toEqual([
+          ["Interrupted", "Which database?"],
+        ]);
+      });
+
+      it("makes no notice for an end earlier than the last turn of its thread", async () => {
+        const { bb, restart } = await questionThenStop();
+
+        bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+        bb.writeTurnStart("thr_one", { createdAt: at(10) });
+
+        expect((await restart()).items).toEqual([]);
+      });
+
+      it("keeps a notice from make_notice of that later turn", async () => {
+        const { bb, restart } = await questionThenStop();
+        bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+        bb.writeTurnStart("thr_one", { createdAt: at(10) });
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(at(11));
+        const { list } = await restart();
+
+        await list.addNotice("thr_one", "The sync is done.");
+
+        expect((await list.items()).map((item) => [item.kind, item.text])).toEqual([
+          ["Notice", "The sync is done."],
+        ]);
+      });
+
+      it("checks the last turn also when a sync reaches the thread before the start does", async () => {
+        const { bb, store } = await questionThenStop();
+        bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+        bb.writeTurnStart("thr_one", { createdAt: at(10) });
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(at(11));
+
+        // The agent makes a notice in the later turn, before the start of the
+        // plugin reaches its thread.
+        const afterRestart = createList({ bb, store });
+        await afterRestart.addNotice("thr_one", "The sync is done.");
+        await bb.start();
+
+        expect((await afterRestart.items()).map((item) => [item.kind, item.text])).toEqual([
+          ["Notice", "The sync is done."],
+        ]);
+      });
+
+      it("removes an Interrupted notice from before a later turn, and keeps a new end after that turn", async () => {
+        const { bb, restart } = await questionThenStop();
+        bb.open(commandApproval("npm test", { id: "pint_c", createdAt: at(1) }));
+        await bb.changeThread("thr_one");
+        bb.interrupt("pint_q", HOST_RESTART, { resolvedAt: at(5) });
+        await bb.changeThread("thr_one");
+
+        // While the plugin is not loaded: a new turn, then a new end.
+        bb.writeTurnStart("thr_one", { createdAt: at(10) });
+        bb.interrupt("pint_c", HOST_RESTART, { resolvedAt: at(15) });
+
+        expect((await restart()).items.map((item) => [item.kind, item.text, item.since])).toEqual([
+          ["Interrupted", "npm test", iso(15)],
+        ]);
+      });
+    });
+  });
+
   describe("onChange", () => {
     it("calls the listener with the new items after a change", async () => {
       const { bb, list } = setup();

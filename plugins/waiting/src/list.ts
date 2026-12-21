@@ -1,9 +1,11 @@
 import type { BbAdapter, BbInteraction, BbThread } from "./bb/bb-adapter.js";
 import type { Item } from "./item.js";
-import { turnStartedAfter } from "./last-turn.js";
+import { lastTurnStartedAt } from "./last-turn.js";
 import { compare } from "./parts/compare.js";
 import { answerFor, decisionButtons, toolCallOf } from "./parts/approval.js";
+import { endGroup } from "./parts/end-group.js";
 import { kindLabel } from "./parts/kind-label.js";
+import { noticeFor, type InterruptedEnd } from "./parts/notice-for.js";
 import { oneLine, textLine } from "./parts/text-line.js";
 import type { NoticeRow, OpenInteractionRow, Store } from "./store/store.js";
 
@@ -83,6 +85,13 @@ export function createList({ bb, store }: ListParts): List {
 
   /** The sync that runs or waits last, for each thread. */
   const lastSyncs = new Map<string, Promise<void>>();
+  /** The threads that the list synced since the plugin started. */
+  const syncedSinceStart = new Set<string>();
+  /**
+   * When the list last got `thread.active` for each thread, in milliseconds
+   * since the epoch. A sync that reads bb while a turn starts uses it.
+   */
+  const turnSeenAt = new Map<string, number>();
 
   /**
    * The sync of a thread (design/interaction-list.md, "The sync of a thread").
@@ -103,10 +112,70 @@ export function createList({ bb, store }: ListParts): List {
 
   async function runSync(threadId: string): Promise<void> {
     const thread = await bb.readThread(threadId);
-    if (thread) writeThread(thread);
     // bb finds no thread (HTTP 404): the thread was deleted.
-    else removeThread(threadId);
+    if (!thread) {
+      removeThread(threadId);
+      publish();
+      return;
+    }
+    const openNow = thread.interactions.filter((each) => each.status === "pending");
+    const { ended } = compare(store.openInteractionsOf(threadId), openNow);
+    const interrupted = await interruptedEnds(threadId, ended);
+    const lastTurn = await lastTurnOf(threadId, interrupted);
+    writeThread(thread, openNow, ended, interrupted, lastTurn);
+    syncedSinceStart.add(threadId);
     publish();
+  }
+
+  /**
+   * The start of the last turn of the thread that the list knows of, or
+   * `null` (design/interaction-list.md, "The notice and the next turn"). A
+   * notice and an end before it are of a turn that the person already went
+   * back to.
+   *
+   * bb does not replay the `thread.active` events that the plugin did not get
+   * while it was not loaded. So the first sync of a thread since the start
+   * reads the last turn from the timeline, when it has a notice or an end to
+   * check. This first sync can come from the start, or from an event of bb
+   * that reaches the thread before the start does.
+   */
+  async function lastTurnOf(
+    threadId: string,
+    interrupted: readonly InterruptedEnd[],
+  ): Promise<number | null> {
+    const seen = turnSeenAt.get(threadId) ?? null;
+    const needsTimeline =
+      !syncedSinceStart.has(threadId) &&
+      (interrupted.length > 0 || store.noticeOf(threadId) !== null);
+    if (!needsTimeline) return seen;
+    const fromTimeline = await lastTurnStartedAt(bb, threadId);
+    if (seen === null) return fromTimeline;
+    return fromTimeline === null ? seen : Math.max(seen, fromTimeline);
+  }
+
+  /**
+   * The ends of the copy that make an "Interrupted" notice
+   * (design/interaction-list.md, "When bb ends an interaction"). The list
+   * reads each ended interaction again: bb returns it with its status and its
+   * status reason. If a read fails, the sync fails and writes nothing, so the
+   * next sync finds the end again.
+   */
+  async function interruptedEnds(
+    threadId: string,
+    ended: readonly OpenInteractionRow[],
+  ): Promise<InterruptedEnd[]> {
+    const foundAt = Date.now();
+    const reads = await Promise.all(
+      ended.map((row) => bb.readInteraction(threadId, row.interactionId)),
+    );
+    return ended.flatMap((row, index) => {
+      const interaction = reads[index] ?? null;
+      if (interaction === null || endGroup(interaction) === "leaves") return [];
+      // bb 0.52.0 sets `resolvedAt` at each end. If a later bb does not, the
+      // age starts when the list found the end.
+      const endedAt = interaction.resolvedAt ?? foundAt;
+      return [{ textLine: row.textLine, openedAt: row.openedAt, endedAt }];
+    });
   }
 
   /** The thread was deleted: its items leave, also its notice. */
@@ -132,21 +201,6 @@ export function createList({ bb, store }: ListParts): List {
   }
 
   /**
-   * Removes the notice of the thread when a turn of the thread started after
-   * it. bb does not replay the `thread.active` events that the plugin did not
-   * get while it was not loaded (design/interaction-list.md, "The notice and
-   * the next turn").
-   */
-  async function removeNoticeIfTurnStartedAfter(threadId: string): Promise<void> {
-    const notice = store.noticeOf(threadId);
-    if (notice === null) return;
-    if (!(await turnStartedAfter(bb, threadId, notice.createdAt))) return;
-    // The agent can make a new notice while the list reads bb. It stays.
-    if (store.noticeOf(threadId)?.createdAt !== notice.createdAt) return;
-    removeNoticeOfThread(threadId);
-  }
-
-  /**
    * Removes the notice that the item names. Returns `false` when the item is
    * not a notice of the list, for example an interaction.
    */
@@ -155,17 +209,26 @@ export function createList({ bb, store }: ListParts): List {
     return threadId !== null && removeNoticeOfThread(threadId);
   }
 
-  /** Writes the changes of the thread to the copy. */
-  function writeThread(thread: BbThread): void {
+  /**
+   * Writes the changes of the thread to the copy and to its notice, in one
+   * transaction. A notice and an end from before `lastTurn` leave (see
+   * `lastTurnOf`).
+   */
+  function writeThread(
+    thread: BbThread,
+    openNow: readonly BbInteraction[],
+    ended: readonly OpenInteractionRow[],
+    interrupted: readonly InterruptedEnd[],
+    lastTurn: number | null,
+  ): void {
     const threadId = thread.threadId;
     names.set(threadId, {
       project: thread.project,
       threadTitle: thread.threadTitle,
       parentThreadTitle: thread.parentThreadTitle,
     });
-    const openNow = thread.interactions.filter((each) => each.status === "pending");
     const copy = store.openInteractionsOf(threadId);
-    const { ended } = compare(copy, openNow);
+    const beforeLastTurn = (time: number) => lastTurn !== null && lastTurn > time;
     store.transaction(() => {
       // Each open interaction, also one already in the copy: a later sync can
       // find its tool call, and then its text line changes. A sync that does
@@ -181,8 +244,17 @@ export function createList({ bb, store }: ListParts): List {
           openedAt: interaction.createdAt,
         });
       }
-      // For now, each end of an interaction makes its item leave.
       for (const row of ended) store.removeOpenInteraction(row.interactionId);
+      // Read in the transaction: the agent can make a notice while the list
+      // reads bb. That notice is newer than the last turn, so it stays.
+      const current = store.noticeOf(threadId);
+      const keptNotice = current !== null && beforeLastTurn(current.createdAt) ? null : current;
+      if (keptNotice !== current) store.removeNotice(threadId);
+      const notice = noticeFor(
+        { threadId, notice: keptNotice },
+        interrupted.filter((end) => !beforeLastTurn(end.endedAt)),
+      );
+      if (notice !== null && notice !== keptNotice) store.writeNotice(notice);
     });
     for (const row of ended) lastRead.delete(row.interactionId);
     for (const interaction of openNow) lastRead.set(interaction.id, interaction);
@@ -198,9 +270,7 @@ export function createList({ bb, store }: ListParts): List {
       const openThreads = await bb.threadsWithOpenInteractions();
       const failures: unknown[] = [];
       for (const threadId of new Set([...openThreads, ...copyThreads, ...noticeThreads])) {
-        await syncThread(threadId)
-          .then(() => removeNoticeIfTurnStartedAfter(threadId))
-          .catch((error: unknown) => failures.push(error));
+        await syncThread(threadId).catch((error: unknown) => failures.push(error));
       }
       if (failures.length > 0) {
         throw new AggregateError(
@@ -213,6 +283,7 @@ export function createList({ bb, store }: ListParts): List {
     // A new turn of the thread, for any cause, removes its notice
     // (design/interaction-list.md, "The notice and the next turn").
     async turnStarted(threadId) {
+      turnSeenAt.set(threadId, Date.now());
       removeNoticeOfThread(threadId);
     },
   });
