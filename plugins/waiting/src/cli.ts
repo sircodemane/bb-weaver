@@ -1,4 +1,5 @@
 import { cliCommand, defineCli } from "@get-bb/plugin-sdk";
+import { formatAge } from "./age.js";
 import type { Item } from "./item.js";
 import type { List } from "./list.js";
 
@@ -28,11 +29,26 @@ export function waitingCli(list: List) {
   });
 }
 
+/** The width of the kind column: the longest label, "Input request", and two spaces. */
+const KIND_WIDTH = 15;
+
 /**
- * Provisional: one line for each item. The ticket that fills in the items
- * (#2) sets the format of the design, with the project, the thread and the age.
+ * Two lines for each item (design/interaction-list.md, "A long list"): the
+ * project, the thread and the age; then the kind and the text. An empty line
+ * separates the items.
  */
 function formatItems(items: Item[]): string {
   if (items.length === 0) return "Nothing waits for you.";
-  return items.map((item) => `${item.kind}  ${item.text}`).join("\n");
+  const now = Date.now();
+  return items
+    .map((item) => {
+      const thread = item.parentThreadTitle
+        ? `${item.parentThreadTitle} › ${item.threadTitle}`
+        : item.threadTitle;
+      return [
+        `${item.project}  ${thread}  ${formatAge(item.since, now)}`,
+        `${item.kind.padEnd(KIND_WIDTH)}${item.text}`,
+      ].join("\n");
+    })
+    .join("\n\n");
 }

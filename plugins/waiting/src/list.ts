@@ -1,6 +1,9 @@
-import type { BbAdapter } from "./bb/bb-adapter.js";
+import type { BbAdapter, BbThread } from "./bb/bb-adapter.js";
 import type { Item } from "./item.js";
-import type { Store } from "./store/store.js";
+import { compare } from "./parts/compare.js";
+import { kindLabel } from "./parts/kind-label.js";
+import { textLine } from "./parts/text-line.js";
+import type { OpenInteractionRow, Store } from "./store/store.js";
 
 /** The result of `press`: the answer was sent, or bb refused it. */
 export type PressResult = { status: "done" } | { status: "error"; message: string };
@@ -31,11 +34,112 @@ export interface ListParts {
   store: Store;
 }
 
-export function createList(_parts: ListParts): List {
+/** The names of a thread for its items. The list reads them again at each sync. */
+type ThreadNames = Pick<BbThread, "project" | "threadTitle" | "parentThreadTitle">;
+
+export function createList({ bb, store }: ListParts): List {
   const listeners = new Set<(items: Item[]) => void>();
+  const names = new Map<string, ThreadNames>();
+
+  function currentItems(): Item[] {
+    return store
+      .openInteractions()
+      .flatMap((row) => {
+        const threadNames = names.get(row.threadId);
+        // A thread that the list did not read since the plugin started has no
+        // names yet. Its sync at the start adds them.
+        return threadNames ? [toItem(row, threadNames)] : [];
+      })
+      .sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
+  }
+
+  /** The sync that runs or waits last, for each thread. */
+  const lastSyncs = new Map<string, Promise<void>>();
+
+  /**
+   * The sync of a thread (design/interaction-list.md, "The sync of a thread").
+   * It waits for the sync before it of the same thread. Otherwise a sync with
+   * an older read of bb could finish last, and bring back an item that left.
+   */
+  function syncThread(threadId: string): Promise<void> {
+    const previous = lastSyncs.get(threadId) ?? Promise.resolve();
+    const sync = previous.catch(() => {}).then(() => runSync(threadId));
+    lastSyncs.set(threadId, sync);
+    void sync
+      .catch(() => {})
+      .then(() => {
+        if (lastSyncs.get(threadId) === sync) lastSyncs.delete(threadId);
+      });
+    return sync;
+  }
+
+  async function runSync(threadId: string): Promise<void> {
+    const before = JSON.stringify(currentItems());
+    const thread = await bb.readThread(threadId);
+    if (thread) writeThread(thread);
+    // bb finds no thread (HTTP 404): the thread was deleted.
+    else removeThread(threadId);
+    const after = currentItems();
+    if (JSON.stringify(after) === before) return;
+    for (const listener of listeners) listener(after);
+  }
+
+  function removeThread(threadId: string): void {
+    names.delete(threadId);
+    store.transaction(() => {
+      for (const row of store.openInteractionsOf(threadId)) {
+        store.removeOpenInteraction(row.interactionId);
+      }
+    });
+  }
+
+  /** Writes the changes of the thread to the copy. */
+  function writeThread(thread: BbThread): void {
+    const threadId = thread.threadId;
+    names.set(threadId, {
+      project: thread.project,
+      threadTitle: thread.threadTitle,
+      parentThreadTitle: thread.parentThreadTitle,
+    });
+    const openNow = thread.interactions.filter((each) => each.status === "pending");
+    const { opened, ended } = compare(store.openInteractionsOf(threadId), openNow);
+    store.transaction(() => {
+      for (const interaction of opened) {
+        store.addOpenInteraction({
+          interactionId: interaction.id,
+          threadId,
+          kind: kindLabel(interaction),
+          textLine: textLine(interaction),
+          openedAt: interaction.createdAt,
+        });
+      }
+      // For now, each end of an interaction makes its item leave.
+      for (const row of ended) store.removeOpenInteraction(row.interactionId);
+    });
+  }
+
+  bb.listen({
+    // When the plugin starts: each thread with an open interaction, and each
+    // thread in the copy (design/interaction-list.md, "When the list syncs").
+    async start() {
+      const copyThreads = store.openInteractions().map((row) => row.threadId);
+      const openThreads = await bb.threadsWithOpenInteractions();
+      const failures: unknown[] = [];
+      for (const threadId of new Set([...openThreads, ...copyThreads])) {
+        await syncThread(threadId).catch((error: unknown) => failures.push(error));
+      }
+      if (failures.length > 0) {
+        throw new AggregateError(
+          failures,
+          `The sync failed for ${failures.length} of the threads at the start.`,
+        );
+      }
+    },
+    threadChanged: (threadId) => syncThread(threadId),
+  });
 
   return {
-    items: async () => [],
+    items: async () => currentItems(),
     onChange(listener) {
       listeners.add(listener);
       return () => {
@@ -46,6 +150,17 @@ export function createList(_parts: ListParts): List {
     open: async () => notBuilt("open"),
     clear: async () => notBuilt("clear"),
     press: async () => notBuilt("press"),
+  };
+}
+
+function toItem(row: OpenInteractionRow, threadNames: ThreadNames): Item {
+  return {
+    id: row.interactionId,
+    threadId: row.threadId,
+    ...threadNames,
+    kind: row.kind,
+    since: new Date(row.openedAt).toISOString(),
+    text: row.textLine,
   };
 }
 

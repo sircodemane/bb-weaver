@@ -1,29 +1,120 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BbInteraction } from "./src/bb/bb-adapter.js";
+import { commandApproval, question } from "./src/bb/fake-interactions.js";
 import plugin from "./server.js";
+
+/** The fields of bb's thread DTO that the plugin reads. */
+interface ThreadRow {
+  id: string;
+  title: string | null;
+  titleFallback?: string | null;
+  projectId?: string;
+  parentThreadId?: string | null;
+  hasPendingInteraction?: boolean;
+}
+
+/** A small bb behind the fake SDK: threads, projects and interactions. */
+function createBbState() {
+  const threads = new Map<string, ThreadRow>();
+  const interactions: BbInteraction[] = [];
+  const projects = new Map([["prj_weaver", { id: "prj_weaver", name: "bb-weaver" }]]);
+
+  const notFound = () => Object.assign(new Error("Not found"), { status: 404 });
+  const dto = (row: ThreadRow) => ({
+    titleFallback: null,
+    projectId: "prj_weaver",
+    parentThreadId: null,
+    ...row,
+    hasPendingInteraction: interactions.some(
+      (each) => each.threadId === row.id && each.status === "pending",
+    ),
+  });
+
+  return {
+    threads,
+    interactions,
+    sdk: {
+      threads: {
+        list: (args: { limit: number; offset?: number }) => {
+          const offset = args.offset ?? 0;
+          return [...threads.values()].slice(offset, offset + args.limit).map(dto);
+        },
+        get: ({ threadId }: { threadId: string }) => {
+          const row = threads.get(threadId);
+          if (!row) throw notFound();
+          return dto(row);
+        },
+        interactions: {
+          list: ({ threadId }: { threadId: string }) => {
+            if (!threads.has(threadId)) throw notFound();
+            return interactions.filter(
+              (each) =>
+                each.threadId === threadId &&
+                (each.status === "pending" || each.status === "resolving"),
+            );
+          },
+        },
+      },
+      projects: {
+        get: ({ projectId }: { projectId: string }) => {
+          const project = projects.get(projectId);
+          if (!project) throw notFound();
+          return project;
+        },
+      },
+    },
+  };
+}
 
 describe("bb waiting list", () => {
   let dispose: (() => Promise<void>) | undefined;
   afterEach(async () => {
+    vi.useRealTimers();
     await dispose?.();
     dispose = undefined;
   });
 
-  async function loadPlugin() {
-    const { bb, harness } = createFakePluginHost({ pluginId: "weaver-waiting" });
+  async function loadPlugin(state = createBbState()) {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "weaver-waiting",
+      sdk: state.sdk as never,
+    });
     dispose = () => harness.lifecycle.dispose();
     await plugin(bb);
-    return harness;
+    const listJson = async () => {
+      const result = await harness.behavior.runCli(["list", "--json"]);
+      expect(result.exitCode).toBe(0);
+      return JSON.parse(result.stdout) as Array<Record<string, unknown>>;
+    };
+    /** bb sends an event about the thread, as on the server. */
+    const emit = async (
+      event: "interaction.pending" | "experimental_thread.events",
+      threadId: string,
+    ) => {
+      const thread = state.sdk.threads.get({ threadId });
+      const payload =
+        event === "interaction.pending"
+          ? { thread, interaction: state.interactions.at(-1) }
+          : { thread, sequence: 1 };
+      const { errors } = await harness.emitThreadEvent(event, payload as never);
+      expect(errors).toEqual([]);
+    };
+    const start = async () => {
+      await harness.runService("start-sync").done;
+    };
+    return { harness, state, listJson, emit, start };
   }
 
   it("registers the command `bb waiting`", async () => {
-    const harness = await loadPlugin();
+    const { harness } = await loadPlugin();
 
     expect(harness.registrations.cli?.name).toBe("waiting");
   });
 
   it("says that nothing waits when the list is empty", async () => {
-    const harness = await loadPlugin();
+    const { harness, start } = await loadPlugin();
+    await start();
 
     const result = await harness.behavior.runCli(["list"]);
 
@@ -32,11 +123,165 @@ describe("bb waiting list", () => {
   });
 
   it("prints [] with --json when the list is empty", async () => {
-    const harness = await loadPlugin();
+    const { listJson, start } = await loadPlugin();
+    await start();
 
-    const result = await harness.behavior.runCli(["list", "--json"]);
+    expect(await listJson()).toEqual([]);
+  });
 
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual([]);
+  it("shows an interaction after bb sends interaction.pending", async () => {
+    const { state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    state.interactions.push(
+      question(["Which database?"], {
+        id: "pint_q",
+        threadId: "thr_one",
+        createdAt: Date.UTC(2026, 11, 20, 12, 0),
+      }),
+    );
+
+    await emit("interaction.pending", "thr_one");
+
+    expect(await listJson()).toEqual([
+      {
+        id: "pint_q",
+        threadId: "thr_one",
+        project: "bb-weaver",
+        threadTitle: "Add the sync",
+        parentThreadTitle: null,
+        kind: "Question",
+        since: "2026-12-20T12:00:00.000Z",
+        text: "Which database?",
+      },
+    ]);
+  });
+
+  it("removes the item after the answer, on experimental_thread.events", async () => {
+    const { state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    const interaction = question(["Which database?"], { threadId: "thr_one" });
+    state.interactions.push(interaction);
+    await emit("interaction.pending", "thr_one");
+    expect(await listJson()).toHaveLength(1);
+
+    interaction.status = "resolved";
+    await emit("experimental_thread.events", "thr_one");
+
+    expect(await listJson()).toEqual([]);
+  });
+
+  it("at the start, reads all threads of all projects, hidden and archived ones too", async () => {
+    const { harness, state, listJson, start } = await loadPlugin();
+    state.threads.set("thr_quiet", { id: "thr_quiet", title: "Nothing open" });
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    state.interactions.push(question(["Which database?"], { threadId: "thr_one" }));
+
+    await start();
+
+    const [args] = harness.sdk.callsTo("threads.list")[0] as [Record<string, unknown>];
+    expect(args).toMatchObject({ includeHidden: true });
+    expect(args).not.toHaveProperty("archived");
+    expect(args).not.toHaveProperty("projectId");
+    expect((await listJson()).map((item) => item.threadTitle)).toEqual(["Add the sync"]);
+    // Only the thread with an open interaction is read.
+    expect(harness.sdk.callsTo("threads.interactions.list")).toEqual([[{ threadId: "thr_one" }]]);
+  });
+
+  it("at the start, reads every page of threads", async () => {
+    const { state, listJson, start } = await loadPlugin();
+    for (let index = 0; index < 450; index++) {
+      state.threads.set(`thr_${index}`, { id: `thr_${index}`, title: `Thread ${index}` });
+    }
+    state.interactions.push(question(["Last?"], { threadId: "thr_449" }));
+
+    await start();
+
+    expect((await listJson()).map((item) => item.threadTitle)).toEqual(["Thread 449"]);
+  });
+
+  it("shows the parent thread of a child thread, and bb's fallback title", async () => {
+    const { state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_parent", { id: "thr_parent", title: "Build the list" });
+    state.threads.set("thr_child", {
+      id: "thr_child",
+      title: null,
+      titleFallback: "Write the sync",
+      parentThreadId: "thr_parent",
+    });
+    state.interactions.push(question(["Which database?"], { threadId: "thr_child" }));
+
+    await emit("interaction.pending", "thr_child");
+
+    expect(await listJson()).toMatchObject([
+      { threadTitle: "Write the sync", parentThreadTitle: "Build the list" },
+    ]);
+  });
+
+  it("removes the items of a thread when bb finds no thread (HTTP 404)", async () => {
+    const { state, listJson, emit } = await loadPlugin();
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    state.interactions.push(question(["Which database?"], { threadId: "thr_one" }));
+    await emit("interaction.pending", "thr_one");
+    expect(await listJson()).toHaveLength(1);
+    const thread = state.sdk.threads.get({ threadId: "thr_one" });
+
+    state.threads.delete("thr_one");
+    // bb still sends the event with the thread it had.
+    state.sdk.threads.get = () => thread;
+    await emit("experimental_thread.events", "thr_one");
+
+    expect(await listJson()).toEqual([]);
+  });
+
+  it("keeps the items in plugin storage across a reload", async () => {
+    const state = createBbState();
+    const { harness, emit } = await loadPlugin(state);
+    state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+    state.interactions.push(question(["Which database?"], { id: "pint_q", threadId: "thr_one" }));
+    await emit("interaction.pending", "thr_one");
+
+    const reloaded = (await harness.lifecycle.reload(plugin)).harness;
+    dispose = () => reloaded.lifecycle.dispose();
+    await reloaded.runService("start-sync").done;
+
+    const result = await reloaded.behavior.runCli(["list", "--json"]);
+    expect(JSON.parse(result.stdout).map((item: { id: string }) => item.id)).toEqual(["pint_q"]);
+  });
+
+  it("prints each item on two lines: the project, the thread and the age; then the kind and the text", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 11, 20, 12, 4, 30));
+    const { harness, state, emit } = await loadPlugin();
+    state.threads.set("thr_parent", { id: "thr_parent", title: "Build the list" });
+    state.threads.set("thr_child", {
+      id: "thr_child",
+      title: "Write the sync",
+      parentThreadId: "thr_parent",
+    });
+    state.threads.set("thr_two", { id: "thr_two", title: "Fix the docs" });
+    state.interactions.push(
+      commandApproval("npm test -- --watch", {
+        threadId: "thr_child",
+        createdAt: Date.UTC(2026, 11, 20, 12, 0),
+      }),
+      question(["Which database?"], {
+        threadId: "thr_two",
+        createdAt: Date.UTC(2026, 11, 20, 10, 0),
+      }),
+    );
+    await emit("interaction.pending", "thr_child");
+    await emit("interaction.pending", "thr_two");
+
+    const result = await harness.behavior.runCli(["list"]);
+
+    expect(result.stdout).toBe(
+      [
+        "bb-weaver  Fix the docs  124 min",
+        "Question       Which database?",
+        "",
+        "bb-weaver  Build the list › Write the sync  4 min",
+        "Approval       npm test -- --watch",
+      ].join("\n"),
+    );
   });
 });
