@@ -1,3 +1,4 @@
+import type { JsonValue } from "@get-bb/plugin-sdk";
 import type { BbDecision, BbInteraction, BbPermissions } from "./bb-adapter.js";
 
 /**
@@ -21,6 +22,8 @@ export interface InteractionOptions {
   permissions?: BbPermissions;
   /** The session grant of a command or a file change. `null` when not given. */
   sessionGrant?: BbPermissions | null;
+  /** The data of an input request. An empty object when not given. */
+  data?: JsonValue;
 }
 
 type Approval = Extract<BbInteraction["payload"], { kind: "approval" }>;
@@ -150,7 +153,7 @@ export function pluginRequest(title: string, options: InteractionOptions = {}): 
   return {
     ...base(options),
     origin: { kind: "plugin", pluginId: "some-plugin", rendererId: "form" },
-    payload: { kind: "plugin", title, data: {} },
+    payload: { kind: "plugin", title, data: options.data ?? {} },
     resolution: null,
     turnId: null,
   };
@@ -160,7 +163,7 @@ export function pluginRequest(title: string, options: InteractionOptions = {}): 
 export function providerRequest(title: string, options: InteractionOptions = {}): BbInteraction {
   return {
     ...provider(options),
-    payload: { kind: "provider-claude-code/mcp-elicitation", title, data: {} },
+    payload: { kind: "provider-claude-code/mcp-elicitation", title, data: options.data ?? {} },
     resolution: null,
   };
 }

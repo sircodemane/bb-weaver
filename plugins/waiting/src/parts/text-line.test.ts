@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { JsonValue } from "@get-bb/plugin-sdk";
 import {
   commandApproval,
   fileChangeApproval,
@@ -87,6 +88,27 @@ describe("textLine", () => {
 
   it("is the title of a plugin request", () => {
     expect(textLine(pluginRequest("Merge the docs branch?"))).toBe("Merge the docs branch?");
+  });
+
+  describe("an input request with list data", () => {
+    const withText = (text: JsonValue) => ({ data: { interactionList: { version: 1, text } } });
+
+    it("is the text of the list data, cut to one line", () => {
+      expect(textLine(pluginRequest("Merge?", withText("Merge the docs branch?\nIt has 3 commits."))))
+        .toBe("Merge the docs branch?…");
+    });
+
+    it("is the title when the list data has no text, or is not valid", () => {
+      expect(textLine(pluginRequest("Merge?", { data: { interactionList: { version: 1 } } })))
+        .toBe("Merge?");
+      expect(textLine(pluginRequest("Merge?", withText(42)))).toBe("Merge?");
+    });
+
+    it("is the title for a provider's plugin-defined request, also with list data", () => {
+      expect(textLine(providerRequest("The MCP server asks", withText("Give the token")))).toBe(
+        "The MCP server asks",
+      );
+    });
   });
 
   it("is the title of a provider's plugin-defined request", () => {

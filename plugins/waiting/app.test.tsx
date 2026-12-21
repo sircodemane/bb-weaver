@@ -47,6 +47,7 @@ const page = () => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("the page Waiting for you", () => {
@@ -226,6 +227,39 @@ describe("Expand on an item of the list Waiting for you", () => {
     expect(await slot.findByRole("button", { name: "Expand Another one" })).toBeTruthy();
     expect(slot.queryByRole("button", { name: "Expand This one" })).toBeNull();
     expect(slot.getByRole("button", { name: "Open This one" })).toBeTruthy();
+  });
+});
+
+describe("the buttons of an input request with list data", () => {
+  it("shows the buttons of the plugin, also two with the same label, and a click sends its place", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const request = item({
+      id: "pint_r",
+      kind: "Input request",
+      text: "Merge the docs branch into main?",
+      buttons: ["Merge", "Merge", "Reject"],
+    });
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      { rpc: { items: () => [request], press: () => ({ status: "done" }) } },
+    );
+
+    const merges = await slot.findAllByRole("button", { name: "Merge Add the sync" });
+    expect(merges).toHaveLength(2);
+    expect(slot.getByRole("button", { name: "Reject Add the sync" })).toBeTruthy();
+    // The list has no Cancel button of its own.
+    expect(slot.queryByRole("button", { name: /Cancel/ })).toBeNull();
+    merges[1]?.click();
+
+    await vi.waitFor(() =>
+      expect(slot.inspection.rpcCalls.at(-1)).toMatchObject({
+        method: "press",
+        input: { itemId: "pint_r", buttonNumber: 1 },
+      }),
+    );
+    // No warning of React: each button has its own key, also with the same label.
+    expect(consoleError).not.toHaveBeenCalled();
   });
 });
 

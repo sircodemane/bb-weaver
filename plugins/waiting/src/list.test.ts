@@ -218,6 +218,87 @@ describe("the interaction list", () => {
     });
   });
 
+  describe("the list data of an input request", () => {
+    const listData = {
+      interactionList: {
+        version: 1,
+        text: "Merge the docs branch into main?",
+        buttons: [
+          { label: "Approve", value: { outcome: "approve" } },
+          { label: "Reject", value: { outcome: "reject" } },
+        ],
+      },
+    };
+
+    it("shows the text and the buttons of the list data, in their order", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      bb.open(pluginRequest("Merge?", { data: listData }));
+
+      await bb.start();
+
+      expect((await list.items()).map((item) => [item.text, item.buttons])).toEqual([
+        ["Merge the docs branch into main?", ["Approve", "Reject"]],
+      ]);
+    });
+
+    it("uses the default for a provider's plugin-defined request, also with list data", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      bb.open(providerRequest("The MCP server asks for a token", { data: listData }));
+
+      await bb.start();
+
+      expect((await list.items()).map((item) => [item.text, item.buttons])).toEqual([
+        ["The MCP server asks for a token", []],
+      ]);
+    });
+
+    it("sends the value of the pressed button as the answer, and the item leaves at once", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      bb.open(pluginRequest("Merge?", { id: "pint_r", data: listData }));
+      await bb.start();
+
+      expect(await list.press("pint_r", 1)).toEqual({ status: "done" });
+
+      expect(bb.submittedValueOf("pint_r")).toEqual({ outcome: "reject" });
+      // bb sent no event yet: the sync of `press` removed the item.
+      expect(await list.items()).toEqual([]);
+    });
+
+    it("sends nothing for a request with no valid list data, or for a button it does not have", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      bb.open(pluginRequest("Merge?", { id: "pint_none", createdAt: 1 }));
+      bb.open(pluginRequest("Merge?", { id: "pint_r", createdAt: 2, data: listData }));
+      await bb.start();
+
+      expect(await list.press("pint_none", 0)).toMatchObject({ status: "error" });
+      expect(await list.press("pint_r", 2)).toMatchObject({ status: "error" });
+
+      expect(bb.submittedValueOf("pint_none")).toBeUndefined();
+      expect(bb.submittedValueOf("pint_r")).toBeUndefined();
+      expect((await list.items()).map((item) => item.id)).toEqual(["pint_none", "pint_r"]);
+    });
+
+    it("keeps the item and returns bb's error when bb refuses the answer", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      bb.open(pluginRequest("Merge?", { id: "pint_r", data: listData }));
+      await bb.start();
+      // The person answered it in the plugin's form; the list did not sync yet.
+      bb.answer("pint_r");
+
+      expect(await list.press("pint_r", 0)).toEqual({
+        status: "error",
+        message: "The interaction pint_r is not pending.",
+      });
+
+      expect((await list.items()).map((item) => item.id)).toEqual(["pint_r"]);
+    });
+  });
+
   describe("press", () => {
     const sessionGrant = { fileSystem: { read: ["D:\\projects"], write: [] }, network: null };
     const permissions = { fileSystem: null, network: { enabled: true } };

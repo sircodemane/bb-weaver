@@ -79,10 +79,13 @@ function copyPermissions(permissions: BbPermissions): BbPermissions {
 }
 
 /**
- * The answer for button `buttonNumber` of an interaction, as bb takes it, or
- * `null` when the item has no such button.
+ * The answer for decision button `buttonNumber` of an approval, as
+ * `interactions.resolve` takes it, or `null` when the item has no such button.
  */
-export function answerFor(interaction: BbInteraction, buttonNumber: number): BbResolution | null {
+export function resolutionFor(
+  interaction: BbInteraction,
+  buttonNumber: number,
+): BbResolution | null {
   const approval = answerableApproval(interaction);
   const decision = decisionButtons(interaction)[buttonNumber]?.decision;
   if (!approval || !decision) return null;

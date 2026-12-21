@@ -2,7 +2,8 @@ import type { BbAdapter, BbInteraction, BbThread } from "./bb/bb-adapter.js";
 import type { Item } from "./item.js";
 import { lastTurnStartedAt } from "./last-turn.js";
 import { compare } from "./parts/compare.js";
-import { answerFor, decisionButtons, toolCallOf } from "./parts/approval.js";
+import { toolCallOf } from "./parts/approval.js";
+import { answerFor, buttonLabels } from "./parts/buttons.js";
 import { endGroup } from "./parts/end-group.js";
 import { kindLabel } from "./parts/kind-label.js";
 import { noticeFor, type InterruptedEnd } from "./parts/notice-for.js";
@@ -337,8 +338,10 @@ export function createList({ bb, store }: ListParts): List {
     if (!interaction) return refused("This item is no longer in the list.");
     const answer = answerFor(interaction, buttonNumber);
     if (!answer) return refused("This item has no such button.");
+    const { threadId, id } = interaction;
     try {
-      await bb.resolve(interaction.threadId, interaction.id, answer);
+      if (answer.call === "resolve") await bb.resolve(threadId, id, answer.resolution);
+      else await bb.respond(threadId, id, answer.value);
     } catch (error) {
       return refused(error instanceof Error ? error.message : String(error));
     }
@@ -365,7 +368,7 @@ function toItem(
     kind: row.kind,
     since: new Date(row.openedAt).toISOString(),
     text: row.textLine,
-    buttons: decisionButtons(interaction).map((button) => button.label),
+    buttons: buttonLabels(interaction),
   };
 }
 

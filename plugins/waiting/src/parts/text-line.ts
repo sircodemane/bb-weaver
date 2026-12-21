@@ -1,4 +1,5 @@
 import type { BbInteraction, BbToolCall } from "../bb/bb-adapter.js";
+import { listDataOf } from "./list-data.js";
 
 /**
  * The one text line of the item of an interaction
@@ -29,8 +30,9 @@ export function textLine(interaction: BbInteraction, toolCall?: BbToolCall): str
     const prompt = oneLine(first?.prompt ?? "");
     return others.length > 0 ? `${prompt}  +${others.length} more` : prompt;
   }
-  // A plugin request, or a provider's plugin-defined request.
-  return oneLine(payload.title);
+  // A plugin request: the text of its list data, or else its title. A
+  // provider's plugin-defined request has no list data.
+  return oneLine(listDataOf(interaction).text ?? payload.title);
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { JsonValue } from "@get-bb/plugin-sdk";
 import type {
   BbAdapter,
   BbEvents,
@@ -41,6 +42,11 @@ export interface FakeBb extends BbAdapter {
   answer(interactionId: string, resolution?: BbResolution): void;
   /** The answer that bb keeps for the interaction, or `null` while it has none. */
   resolutionOf(interactionId: string): BbResolution | null;
+  /**
+   * The value that the plugin got as the answer of its input request, from
+   * `respond`, or `undefined` while it got none.
+   */
+  submittedValueOf(interactionId: string): JsonValue | undefined;
   /** bb keeps the answer until the host connects (status `resolving`). */
   answerWhileHostAway(interactionId: string): void;
   /**
@@ -92,6 +98,8 @@ export function createFakeBb(): FakeBb {
   let events: BbEvents | undefined;
   let heldRead: Promise<void> | undefined;
   const failingReads = new Set<string>();
+  /** The values that the plugins got from `respond`, by interaction. */
+  const submittedValues = new Map<string, JsonValue>();
 
   function listening(): BbEvents {
     if (!events) throw new Error("The list does not listen to the events of bb.");
@@ -148,6 +156,7 @@ export function createFakeBb(): FakeBb {
       setStatus(interactionId, "resolved", resolution),
     resolutionOf: (interactionId) =>
       (find(interactionId).resolution as BbResolution | null) ?? null,
+    submittedValueOf: (interactionId) => submittedValues.get(interactionId),
     answerWhileHostAway: (interactionId) => setStatus(interactionId, "resolving"),
     interrupt(interactionId, statusReason, { resolvedAt = Date.now() } = {}) {
       const interaction = find(interactionId);
@@ -229,6 +238,26 @@ export function createFakeBb(): FakeBb {
         throw httpError(400, `The interaction ${interactionId} does not take this answer.`);
       }
       setStatus(interactionId, "resolved", resolution);
+    },
+    // bb's rules for a request of a plugin (bb 0.52.0,
+    // `respondToPluginInteraction`): only a pending request takes an answer.
+    async respond(threadId, interactionId, value) {
+      const interaction = interactions.find(
+        (each) => each.id === interactionId && each.threadId === threadId,
+      );
+      if (!interaction || !threads.has(threadId)) {
+        throw httpError(404, `bb has no interaction ${interactionId}.`);
+      }
+      if (interaction.origin?.kind !== "plugin") {
+        throw httpError(400, "Plugin interaction expected");
+      }
+      if (interaction.status !== "pending") {
+        throw httpError(409, `The interaction ${interactionId} is not pending.`);
+      }
+      interaction.status = "resolved";
+      interaction.resolvedAt = Date.now();
+      interaction.resolution = { kind: "plugin_submitted" };
+      submittedValues.set(interactionId, structuredClone(value));
     },
     listen(listener) {
       events = listener;

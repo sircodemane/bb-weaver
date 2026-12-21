@@ -1,4 +1,4 @@
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { BbPluginApi, JsonValue } from "@get-bb/plugin-sdk";
 import { toolCallItemId } from "../parts/approval.js";
 
 /**
@@ -103,6 +103,12 @@ export interface BbAdapter {
    * bb refuses the answer, for example HTTP 409 for a different answer.
    */
   resolve(threadId: string, interactionId: string, resolution: BbResolution): Promise<void>;
+  /**
+   * Answers an input request of a plugin with `value` (`interactions.respond`).
+   * Throws when bb refuses the answer, for example HTTP 409 when the request
+   * is no longer pending.
+   */
+  respond(threadId: string, interactionId: string, value: JsonValue): Promise<void>;
   /** Gives the events of bb to the list. The list calls it once. */
   listen(events: BbEvents): void;
 }
@@ -280,6 +286,10 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
 
     async resolve(threadId, interactionId, resolution) {
       await bb.sdk.threads.interactions.resolve({ threadId, interactionId, resolution });
+    },
+
+    async respond(threadId, interactionId, value) {
+      await bb.sdk.threads.interactions.respond({ threadId, interactionId, value });
     },
 
     listen(events) {

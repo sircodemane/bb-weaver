@@ -25,7 +25,8 @@ export interface ItemViewProps {
  * One item, on two lines (design/interaction-list.md, "A long list"): the
  * project, the thread and the age; then the kind and the text. An expanded
  * item also shows bb's chat of its thread ("Expand"). An approval also has
- * its decision buttons ("Actions on each item"). A long text stays cut with
+ * its decision buttons, and an input request with list data has the buttons
+ * of its plugin ("Actions on each item"). A long text stays cut with
  * "…": Expand shows all of it in bb's form.
  */
 export function ItemView({
@@ -91,10 +92,12 @@ export function ItemView({
         </span>
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
           {item.buttons.map((label, buttonNumber) => (
+            // The place is the identity of a button: list data can give two
+            // buttons the same label.
             <button
-              key={label}
+              key={buttonNumber}
               type="button"
-              className={DECISION_BUTTON_CLASS}
+              className={ANSWER_BUTTON_CLASS}
               aria-label={`${label} ${item.threadTitle}`}
               disabled={sending}
               onClick={() => void press(buttonNumber)}
@@ -107,7 +110,7 @@ export function ItemView({
           {isNotice(item) ? (
             <button
               type="button"
-              className={DECISION_BUTTON_CLASS}
+              className={ANSWER_BUTTON_CLASS}
               aria-label={`Clear ${item.threadTitle}`}
               onClick={() => onClear(item)}
             >
@@ -155,6 +158,9 @@ export function ItemView({
 const ACTION_BUTTON_CLASS =
   "shrink-0 rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-/** The style of the decision buttons: an answer, so they stand out from the actions. */
-const DECISION_BUTTON_CLASS =
+/**
+ * The style of the buttons that answer: the decisions of an approval, and the
+ * buttons of list data. They stand out from the actions.
+ */
+const ANSWER_BUTTON_CLASS =
   "shrink-0 rounded-md border border-border px-2 py-0.5 text-xs text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
