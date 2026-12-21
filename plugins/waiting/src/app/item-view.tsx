@@ -1,7 +1,7 @@
 import { ThreadChat } from "@get-bb/plugin-sdk/app";
 import { useState } from "react";
 import { formatAge } from "../age.js";
-import type { Item } from "../item.js";
+import { isNotice, type Item } from "../item.js";
 import type { PressResult } from "../list.js";
 import { InsideList } from "./inside-list.js";
 
@@ -13,6 +13,8 @@ export interface ItemViewProps {
   /** The item shows bb's chat of its thread. */
   isExpanded: boolean;
   onOpen(item: Item): void;
+  /** Removes the notice of the item. Only a notice has Clear. */
+  onClear(item: Item): void;
   /** Expands the item, or closes it when it is expanded. */
   onToggleExpand(item: Item): void;
   /** Sends the answer of the button at `buttonNumber` (from 0). */
@@ -32,6 +34,7 @@ export function ItemView({
   now,
   isExpanded,
   onOpen,
+  onClear,
   onToggleExpand,
   onPress,
 }: ItemViewProps) {
@@ -99,6 +102,18 @@ export function ItemView({
               {label}
             </button>
           ))}
+          {/* A notice has Clear, which calls `clear`, not `press`
+              (design/interaction-list.md, "A notice in the list"). */}
+          {isNotice(item) ? (
+            <button
+              type="button"
+              className={DECISION_BUTTON_CLASS}
+              aria-label={`Clear ${item.threadTitle}`}
+              onClick={() => onClear(item)}
+            >
+              Clear
+            </button>
+          ) : null}
           {canExpand ? (
             <button
               type="button"

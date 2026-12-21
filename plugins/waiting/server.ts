@@ -9,6 +9,7 @@ import { createList } from "./src/list.js";
 import { publishChanges } from "./src/realtime.js";
 import { registerRpc } from "./src/rpc.js";
 import { createSqliteStore } from "./src/store/store.js";
+import { registerMakeNotice } from "./src/tool.js";
 
 export default async function plugin(bb: BbPluginApi) {
   const list = createList({
@@ -17,6 +18,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   bb.cli.register(waitingCli(list));
+  registerMakeNotice(bb, list);
   registerRpc(bb, list);
   publishChanges(bb, list);
 }

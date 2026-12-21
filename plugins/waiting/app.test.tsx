@@ -300,6 +300,70 @@ describe("the decision buttons of a command approval", () => {
   });
 });
 
+describe("a notice in the list Waiting for you", () => {
+  const notice = () =>
+    item({
+      id: "notice:thr_one",
+      kind: "Notice",
+      text: "The sync is done; all tests pass.",
+    });
+
+  it("shows the label Notice and the summary, with Expand, Open and Clear", async () => {
+    const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => [notice()] } });
+
+    const [row] = await slot.findAllByRole("listitem");
+    expect(row?.textContent).toMatch(/Notice.*The sync is done; all tests pass\./);
+    expect(
+      slot.getAllByRole("button").map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Clear Add the sync", "Expand Add the sync", "Open Add the sync"]);
+  });
+
+  it("Clear calls the RPC clear, not press", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      { rpc: { items: () => [notice()], clear: () => null } },
+    );
+
+    (await slot.findByRole("button", { name: "Clear Add the sync" })).click();
+
+    await vi.waitFor(() =>
+      expect(slot.inspection.rpcCalls.map((call) => [call.method, call.input])).toEqual([
+        ["items", null],
+        ["clear", { itemId: "notice:thr_one" }],
+      ]),
+    );
+    expect(slot.inspection.navigateCalls).toEqual([]);
+  });
+
+  it("Expand shows the chat of the thread, and calls no RPC: the notice stays", async () => {
+    const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => [notice()] } });
+
+    (await slot.findByRole("button", { name: "Expand Add the sync" })).click();
+
+    await vi.waitFor(() => expect(slot.queryAllByTestId("bb-thread-chat")).toHaveLength(1));
+    expect(slot.inspection.rpcCalls.map((call) => call.method)).toEqual(["items"]);
+  });
+
+  it("gives Clear to an Interrupted notice too, and not to an interaction", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      {
+        rpc: {
+          items: () => [
+            item({ id: "notice:thr_one", kind: "Interrupted", text: "npm test" }),
+            item({ id: "pint_q", threadId: "thr_two", threadTitle: "Fix the docs" }),
+          ],
+        },
+      },
+    );
+
+    expect(await slot.findByRole("button", { name: "Clear Add the sync" })).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Clear Fix the docs" })).toBeNull();
+  });
+});
+
 describe("a long text of an approval", () => {
   it("stays cut with …, with no Show all; Expand shows all of it, and the buttons show", async () => {
     const slot = renderSlot(

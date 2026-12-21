@@ -14,6 +14,14 @@ export const KIND_LABELS = [
 /** The label of the kind of an item. */
 export type KindLabel = (typeof KIND_LABELS)[number];
 
+/** The labels of the kinds of a notice. A notice has Open and Clear, not `press`. */
+const NOTICE_KINDS: readonly KindLabel[] = ["Notice", "Interrupted"];
+
+/** The item is a notice: Clear removes it (design/interaction-list.md, "A notice in the list"). */
+export function isNotice(item: Pick<Item, "kind">): boolean {
+  return NOTICE_KINDS.includes(item.kind);
+}
+
 /**
  * One item of the interaction list: one open interaction, or one notice
  * (design/interaction-list.md, "Fields of an item").

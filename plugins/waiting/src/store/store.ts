@@ -14,6 +14,26 @@ export interface OpenInteractionRow {
   openedAt: number;
 }
 
+/** What made a notice (design/interaction-list.md, "Notices"). */
+export type NoticeCause = "agent" | "interrupted";
+
+/**
+ * One row of the `notices` table: the one notice of a thread
+ * (design/interaction-list.md, "The storage").
+ */
+export interface NoticeRow {
+  threadId: string;
+  cause: NoticeCause;
+  /** The text line: the summary of `make_notice`, or the text of the interrupted item. */
+  text: string;
+  /** For an "Interrupted" notice: when the interaction of the text opened. Otherwise `null`. */
+  textOpenedAt: number | null;
+  /** For an "Interrupted" notice: the count of the other interrupted interactions. */
+  moreCount: number;
+  /** The start of the age, in milliseconds since the epoch. */
+  createdAt: number;
+}
+
 /**
  * The seam between the list and its storage (design/interaction-list.md,
  * "The storage"). The list keeps its notices and its copy of the open
@@ -30,6 +50,13 @@ export interface Store {
   /** Adds the row, or replaces the row of the same interaction. */
   writeOpenInteraction(row: OpenInteractionRow): void;
   removeOpenInteraction(interactionId: string): void;
+  /** All notices. */
+  notices(): NoticeRow[];
+  /** The notice of the thread, or `null` when it has none. */
+  noticeOf(threadId: string): NoticeRow | null;
+  /** Adds the notice, or replaces the notice of the same thread. */
+  writeNotice(row: NoticeRow): void;
+  removeNotice(threadId: string): void;
 }
 
 /**
@@ -46,6 +73,14 @@ export const MIGRATIONS: readonly string[] = [
     opened_at INTEGER NOT NULL
   )`,
   `CREATE INDEX open_interactions_thread_id ON open_interactions (thread_id)`,
+  `CREATE TABLE notices (
+    thread_id TEXT PRIMARY KEY,
+    cause TEXT NOT NULL,
+    text TEXT NOT NULL,
+    text_opened_at INTEGER,
+    more_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
 ];
 
 interface OpenInteractionColumns {
@@ -63,6 +98,26 @@ function fromColumns(record: OpenInteractionColumns): OpenInteractionRow {
     kind: record.kind,
     textLine: record.text_line,
     openedAt: record.opened_at,
+  };
+}
+
+interface NoticeColumns {
+  thread_id: string;
+  cause: NoticeCause;
+  text: string;
+  text_opened_at: number | null;
+  more_count: number;
+  created_at: number;
+}
+
+function noticeFromColumns(record: NoticeColumns): NoticeRow {
+  return {
+    threadId: record.thread_id,
+    cause: record.cause,
+    text: record.text,
+    textOpenedAt: record.text_opened_at,
+    moreCount: record.more_count,
+    createdAt: record.created_at,
   };
 }
 
@@ -100,6 +155,26 @@ export function createSqliteStore(bb: BbPluginApi): Store {
     },
     removeOpenInteraction(interactionId) {
       db().prepare("DELETE FROM open_interactions WHERE interaction_id = ?").run(interactionId);
+    },
+    notices: () =>
+      db().prepare<[], NoticeColumns>("SELECT * FROM notices").all().map(noticeFromColumns),
+    noticeOf(threadId) {
+      const record = db()
+        .prepare<[string], NoticeColumns>("SELECT * FROM notices WHERE thread_id = ?")
+        .get(threadId);
+      return record ? noticeFromColumns(record) : null;
+    },
+    writeNotice(row) {
+      db()
+        .prepare(
+          `INSERT OR REPLACE INTO notices
+             (thread_id, cause, text, text_opened_at, more_count, created_at)
+           VALUES (@threadId, @cause, @text, @textOpenedAt, @moreCount, @createdAt)`,
+        )
+        .run(row);
+    },
+    removeNotice(threadId) {
+      db().prepare("DELETE FROM notices WHERE thread_id = ?").run(threadId);
     },
   };
 }

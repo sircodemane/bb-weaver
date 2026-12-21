@@ -3,8 +3,8 @@ import type { Item } from "./item.js";
 import { compare } from "./parts/compare.js";
 import { answerFor, decisionButtons, toolCallOf } from "./parts/approval.js";
 import { kindLabel } from "./parts/kind-label.js";
-import { textLine } from "./parts/text-line.js";
-import type { OpenInteractionRow, Store } from "./store/store.js";
+import { oneLine, textLine } from "./parts/text-line.js";
+import type { NoticeRow, OpenInteractionRow, Store } from "./store/store.js";
 
 /** The result of `press`: the answer was sent, or bb refused it. */
 export type PressResult = { status: "done" } | { status: "error"; message: string };
@@ -24,8 +24,11 @@ export interface List {
   addNotice(threadId: string, summary: string): Promise<void>;
   /** Removes the notice of the item. For an interaction, it does nothing. */
   open(itemId: string): Promise<void>;
-  /** Removes the notice of the item. */
-  clear(itemId: string): Promise<void>;
+  /**
+   * Removes the notice of the item. Returns `false` when the item is not a
+   * notice of the list, for example an interaction or an item that left.
+   */
+  clear(itemId: string): Promise<boolean>;
   /** Sends the answer of button `buttonNumber` (from 0) of the item to bb. */
   press(itemId: string, buttonNumber: number): Promise<PressResult>;
 }
@@ -49,16 +52,32 @@ export function createList({ bb, store }: ListParts): List {
   const lastRead = new Map<string, BbInteraction>();
 
   function currentItems(): Item[] {
-    return store
-      .openInteractions()
-      .flatMap((row) => {
-        const threadNames = names.get(row.threadId);
-        const interaction = lastRead.get(row.interactionId);
-        // A thread that the list did not read since the plugin started has no
-        // names yet. Its sync at the start adds them.
-        return threadNames && interaction ? [toItem(row, threadNames, interaction)] : [];
-      })
-      .sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
+    // A thread that the list did not read since the plugin started has no
+    // names yet. Its sync at the start adds them.
+    const interactionItems = store.openInteractions().flatMap((row) => {
+      const threadNames = names.get(row.threadId);
+      const interaction = lastRead.get(row.interactionId);
+      return threadNames && interaction ? [toItem(row, threadNames, interaction)] : [];
+    });
+    const noticeItems = store.notices().flatMap((row) => {
+      const threadNames = names.get(row.threadId);
+      return threadNames ? [toNoticeItem(row, threadNames)] : [];
+    });
+    return [...interactionItems, ...noticeItems].sort(
+      (a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id),
+    );
+  }
+
+  /** The items that the listeners got last, as JSON. */
+  let publishedJson = JSON.stringify([]);
+
+  /** Tells the listeners, when the items changed since they got them last. */
+  function publish(): void {
+    const items = currentItems();
+    const json = JSON.stringify(items);
+    if (json === publishedJson) return;
+    publishedJson = json;
+    for (const listener of listeners) listener(items);
   }
 
   /** The sync that runs or waits last, for each thread. */
@@ -82,24 +101,42 @@ export function createList({ bb, store }: ListParts): List {
   }
 
   async function runSync(threadId: string): Promise<void> {
-    const before = JSON.stringify(currentItems());
     const thread = await bb.readThread(threadId);
     if (thread) writeThread(thread);
     // bb finds no thread (HTTP 404): the thread was deleted.
     else removeThread(threadId);
-    const after = currentItems();
-    if (JSON.stringify(after) === before) return;
-    for (const listener of listeners) listener(after);
+    publish();
   }
 
+  /** The thread was deleted: its items leave, also its notice. */
   function removeThread(threadId: string): void {
     names.delete(threadId);
+    const rows = store.openInteractionsOf(threadId);
     store.transaction(() => {
-      for (const row of store.openInteractionsOf(threadId)) {
-        store.removeOpenInteraction(row.interactionId);
-        lastRead.delete(row.interactionId);
-      }
+      for (const row of rows) store.removeOpenInteraction(row.interactionId);
+      store.removeNotice(threadId);
     });
+    for (const row of rows) lastRead.delete(row.interactionId);
+  }
+
+  /**
+   * Removes the notice of the thread, and tells the listeners. Returns
+   * `false` when the thread has no notice.
+   */
+  function removeNoticeOfThread(threadId: string): boolean {
+    if (store.noticeOf(threadId) === null) return false;
+    store.removeNotice(threadId);
+    publish();
+    return true;
+  }
+
+  /**
+   * Removes the notice that the item names. Returns `false` when the item is
+   * not a notice of the list, for example an interaction.
+   */
+  function removeNoticeOfItem(itemId: string): boolean {
+    const threadId = noticeThreadId(itemId);
+    return threadId !== null && removeNoticeOfThread(threadId);
   }
 
   /** Writes the changes of the thread to the copy. */
@@ -136,13 +173,15 @@ export function createList({ bb, store }: ListParts): List {
   }
 
   bb.listen({
-    // When the plugin starts: each thread with an open interaction, and each
-    // thread in the copy (design/interaction-list.md, "When the list syncs").
+    // When the plugin starts: each thread with an open interaction, each
+    // thread in the copy, and each thread with a notice
+    // (design/interaction-list.md, "When the list syncs").
     async start() {
       const copyThreads = store.openInteractions().map((row) => row.threadId);
+      const noticeThreads = store.notices().map((row) => row.threadId);
       const openThreads = await bb.threadsWithOpenInteractions();
       const failures: unknown[] = [];
-      for (const threadId of new Set([...openThreads, ...copyThreads])) {
+      for (const threadId of new Set([...openThreads, ...copyThreads, ...noticeThreads])) {
         await syncThread(threadId).catch((error: unknown) => failures.push(error));
       }
       if (failures.length > 0) {
@@ -153,6 +192,11 @@ export function createList({ bb, store }: ListParts): List {
       }
     },
     threadChanged: (threadId) => syncThread(threadId),
+    // A new turn of the thread, for any cause, removes its notice
+    // (design/interaction-list.md, "The notice and the next turn").
+    async turnStarted(threadId) {
+      removeNoticeOfThread(threadId);
+    },
   });
 
   return {
@@ -163,13 +207,36 @@ export function createList({ bb, store }: ListParts): List {
         listeners.delete(listener);
       };
     },
-    addNotice: async () => notBuilt("addNotice"),
-    // For an interaction, `open` does nothing. The list has no notices yet:
-    // `open` removes the notice of the item when notices come.
-    open: async () => {},
-    clear: async () => notBuilt("clear"),
+    addNotice,
+    // For an interaction, `open` does nothing.
+    async open(itemId) {
+      removeNoticeOfItem(itemId);
+    },
+    clear: async (itemId) => removeNoticeOfItem(itemId),
     press,
   };
+
+  /**
+   * Makes the notice of the thread from `make_notice`, or replaces its notice
+   * from `make_notice` (design/interaction-list.md, "The interface of the
+   * list"). An "Interrupted" notice stays: the interrupted interaction needs
+   * the person more. Then the list syncs the thread, for its names.
+   */
+  async function addNotice(threadId: string, summary: string): Promise<void> {
+    if (store.noticeOf(threadId)?.cause !== "interrupted") {
+      store.writeNotice({
+        threadId,
+        cause: "agent",
+        text: oneLine(summary),
+        textOpenedAt: null,
+        moreCount: 0,
+        createdAt: Date.now(),
+      });
+    }
+    // The notice is kept. If this sync fails, the next sync of the thread
+    // shows it.
+    await syncThread(threadId).catch(() => publish());
+  }
 
   /**
    * Sends the answer of the button to bb, then syncs the thread so the item
@@ -213,6 +280,29 @@ function toItem(
   };
 }
 
-function notBuilt(call: string): never {
-  throw new Error(`The list call "${call}" is not built yet.`);
+/** The prefix of the ID of a notice item. A thread has at most one notice. */
+const NOTICE_ID_PREFIX = "notice:";
+
+function noticeItemId(threadId: string): string {
+  return `${NOTICE_ID_PREFIX}${threadId}`;
+}
+
+/** The thread of a notice item ID, or `null` for another ID. */
+function noticeThreadId(itemId: string): string | null {
+  return itemId.startsWith(NOTICE_ID_PREFIX) ? itemId.slice(NOTICE_ID_PREFIX.length) : null;
+}
+
+/** The item of a notice (design/interaction-list.md, "A notice in the list"). */
+function toNoticeItem(row: NoticeRow, threadNames: ThreadNames): Item {
+  const more = row.moreCount > 0 ? `  +${row.moreCount} more` : "";
+  return {
+    id: noticeItemId(row.threadId),
+    threadId: row.threadId,
+    ...threadNames,
+    kind: row.cause === "agent" ? "Notice" : "Interrupted",
+    since: new Date(row.createdAt).toISOString(),
+    text: `${row.text}${more}`,
+    // Open and Clear call `open` and `clear`, not `press`.
+    buttons: [],
+  };
 }

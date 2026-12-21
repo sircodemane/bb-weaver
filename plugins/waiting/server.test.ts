@@ -1,4 +1,4 @@
-import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { createFakePluginHost, makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BbInteraction } from "./src/bb/bb-adapter.js";
 import { LIST_CHANNEL } from "./src/channel.js";
@@ -157,14 +157,16 @@ describe("bb waiting list", () => {
     };
     /** bb sends an event about the thread, as on the server. */
     const emit = async (
-      event: "interaction.pending" | "experimental_thread.events",
+      event: "interaction.pending" | "experimental_thread.events" | "thread.active",
       threadId: string,
     ) => {
       const thread = state.sdk.threads.get({ threadId });
       const payload =
         event === "interaction.pending"
           ? { thread, interaction: state.interactions.at(-1) }
-          : { thread, sequence: 1 };
+          : event === "thread.active"
+            ? { thread }
+            : { thread, sequence: 1 };
       const { errors } = await harness.emitThreadEvent(event, payload as never);
       expect(errors).toEqual([]);
     };
@@ -509,5 +511,179 @@ describe("bb waiting list", () => {
         "Approval       npm test -- --watch",
       ].join("\n"),
     );
+  });
+
+  describe("the tool make_notice", () => {
+    /** The tool as the plugin registered it. */
+    const makeNotice = (harness: Awaited<ReturnType<typeof loadPlugin>>["harness"]) => {
+      const tool = harness.registrations.agentTools.find((each) => each.name === "make_notice");
+      if (!tool) throw new Error("The plugin registers no tool make_notice.");
+      return tool;
+    };
+
+    it("has one required field, summary", async () => {
+      const { harness } = await loadPlugin();
+
+      const schema = makeNotice(harness).inputSchema as {
+        properties: Record<string, unknown>;
+        required: string[];
+      };
+
+      expect(Object.keys(schema.properties)).toEqual(["summary"]);
+      expect(schema.required).toEqual(["summary"]);
+      await expect(harness.behavior.callAgentTool("make_notice", {})).rejects.toThrow();
+    });
+
+    it("tells the agent what a notice is, when to call it, and when not to", async () => {
+      const { harness } = await loadPlugin();
+
+      const { description } = makeNotice(harness);
+
+      expect(description).toMatch(/interaction list/);
+      expect(description).toMatch(/finished a task/);
+      expect(description).toMatch(/short chat reply/);
+      expect(description).toMatch(/ask .*question/);
+      expect(description).toMatch(/child thread that works for its parent agent/);
+    });
+
+    it("is given to every thread, also a child thread", async () => {
+      const { harness } = await loadPlugin();
+
+      for (const parentThreadId of [null, "thr_parent"]) {
+        const context = makePluginAgentConfigurationContext({ thread: { parentThreadId } });
+        const { tools } = await harness.behavior.resolveAgentConfiguration(context);
+        expect(tools.map((tool) => tool.name)).toContain("make_notice");
+      }
+    });
+
+    it("makes a notice of the thread of the call, and returns at once", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.UTC(2026, 11, 21, 9, 30));
+      const { harness, state, listJson } = await loadPlugin();
+      state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+
+      const result = await harness.behavior.callAgentTool(
+        "make_notice",
+        { summary: "The sync is done; all tests pass." },
+        { threadId: "thr_one" },
+      );
+
+      expect(result).toEqual(expect.any(String));
+      // The tool opens no form: a form would detach the call, and bb would
+      // start a new turn with its result.
+      expect(harness.inspection.pendingInteractions).toEqual([]);
+      expect(await listJson()).toEqual([
+        {
+          id: expect.any(String),
+          threadId: "thr_one",
+          project: "bb-weaver",
+          threadTitle: "Add the sync",
+          parentThreadTitle: null,
+          kind: "Notice",
+          since: "2026-12-21T09:30:00.000Z",
+          text: "The sync is done; all tests pass.",
+          buttons: [],
+        },
+      ]);
+    });
+
+    it("never starts a turn: it only reads bb", async () => {
+      const { harness, state } = await loadPlugin();
+      state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+
+      await harness.behavior.callAgentTool(
+        "make_notice",
+        { summary: "Done." },
+        { threadId: "thr_one" },
+      );
+
+      const reads = ["threads.get", "threads.list", "threads.interactions.list", "projects.get"];
+      expect(harness.sdk.calls.map((call) => call.path).filter((path) => !reads.includes(path)))
+        .toEqual([]);
+    });
+  });
+
+  describe("notices", () => {
+    async function withNotice() {
+      const loaded = await loadPlugin();
+      loaded.state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+      await loaded.harness.behavior.callAgentTool(
+        "make_notice",
+        { summary: "The sync is done." },
+        { threadId: "thr_one" },
+      );
+      const [notice] = await loaded.listJson();
+      if (!notice) throw new Error("make_notice made no notice.");
+      return { ...loaded, noticeId: notice.id as string };
+    }
+
+    it("the RPC clear removes the notice", async () => {
+      const { harness, listJson, noticeId } = await withNotice();
+
+      expect(await harness.behavior.callRpc("clear", { itemId: noticeId })).toBeNull();
+
+      expect(await listJson()).toEqual([]);
+    });
+
+    it("the RPC open removes the notice", async () => {
+      const { harness, listJson, noticeId } = await withNotice();
+
+      await harness.behavior.callRpc("open", { itemId: noticeId });
+
+      expect(await listJson()).toEqual([]);
+    });
+
+    it("bb waiting clear <item-id> removes the notice, with --json output", async () => {
+      const { harness, listJson, noticeId } = await withNotice();
+
+      const result = await harness.behavior.runCli(["clear", noticeId, "--json"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({ itemId: noticeId, cleared: true });
+      expect(await listJson()).toEqual([]);
+    });
+
+    it("bb waiting clear says so when the item is not a notice", async () => {
+      const { harness, listJson } = await withNotice();
+
+      const result = await harness.behavior.runCli(["clear", "pint_q"]);
+
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toMatch(/pint_q/);
+      expect(await listJson()).toHaveLength(1);
+    });
+
+    it("a new turn of the thread removes the notice (thread.active)", async () => {
+      const { listJson, emit } = await withNotice();
+
+      await emit("thread.active", "thr_one");
+
+      expect(await listJson()).toEqual([]);
+    });
+
+    it("keeps the notice in plugin storage across a reload", async () => {
+      const { harness, noticeId } = await withNotice();
+
+      const reloaded = (await harness.lifecycle.reload(plugin)).harness;
+      dispose = () => reloaded.lifecycle.dispose();
+      await reloaded.runService("start-sync").done;
+
+      const result = await reloaded.behavior.runCli(["list", "--json"]);
+      expect(JSON.parse(result.stdout)).toMatchObject([
+        { id: noticeId, kind: "Notice", text: "The sync is done." },
+      ]);
+    });
+
+    it("prints a notice in bb waiting list", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.UTC(2026, 11, 21, 9, 30));
+      const { harness } = await withNotice();
+
+      const result = await harness.behavior.runCli(["list"]);
+
+      expect(result.stdout).toBe(
+        ["bb-weaver  Add the sync  now", "Notice         The sync is done."].join("\n"),
+      );
+    });
   });
 });

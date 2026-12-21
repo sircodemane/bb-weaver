@@ -1,4 +1,4 @@
-import type { OpenInteractionRow, Store } from "./store.js";
+import type { NoticeRow, OpenInteractionRow, Store } from "./store.js";
 
 /**
  * A store in memory, for the tests of the list. It keeps the same data as the
@@ -6,15 +6,17 @@ import type { OpenInteractionRow, Store } from "./store.js";
  */
 export function createMemoryStore(): Store {
   const openInteractions = new Map<string, OpenInteractionRow>();
+  const notices = new Map<string, NoticeRow>();
 
   return {
     transaction(work) {
-      const saved = new Map(openInteractions);
+      const savedInteractions = new Map(openInteractions);
+      const savedNotices = new Map(notices);
       try {
         return work();
       } catch (error) {
-        openInteractions.clear();
-        for (const [id, row] of saved) openInteractions.set(id, row);
+        restore(openInteractions, savedInteractions);
+        restore(notices, savedNotices);
         throw error;
       }
     },
@@ -29,5 +31,21 @@ export function createMemoryStore(): Store {
     removeOpenInteraction(interactionId) {
       openInteractions.delete(interactionId);
     },
+    notices: () => [...notices.values()].map((row) => ({ ...row })),
+    noticeOf(threadId) {
+      const row = notices.get(threadId);
+      return row ? { ...row } : null;
+    },
+    writeNotice(row) {
+      notices.set(row.threadId, { ...row });
+    },
+    removeNotice(threadId) {
+      notices.delete(threadId);
+    },
   };
+}
+
+function restore<T>(table: Map<string, T>, saved: Map<string, T>): void {
+  table.clear();
+  for (const [key, row] of saved) table.set(key, row);
 }

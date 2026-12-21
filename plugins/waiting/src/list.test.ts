@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeBb } from "./bb/fake-bb.js";
 import {
   commandApproval,
@@ -22,6 +22,10 @@ function setup() {
 }
 
 describe("the interaction list", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("has no items when bb has no interactions and no notices are kept", async () => {
     const { bb, list } = setup();
 
@@ -475,6 +479,197 @@ describe("the interaction list", () => {
 
       expect(await afterRestart.items()).toEqual([]);
       expect(store.openInteractions()).toEqual([]);
+    });
+  });
+
+  describe("notices from make_notice", () => {
+    it("shows a notice with the label Notice, the summary, and the age since the call", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one", project: "bb-weaver", title: "Add the sync" });
+      await bb.start();
+
+      await list.addNotice("thr_one", "The sync is done; all tests pass.");
+
+      const items = await list.items();
+      expect(items).toEqual([
+        {
+          id: expect.any(String),
+          threadId: "thr_one",
+          project: "bb-weaver",
+          threadTitle: "Add the sync",
+          parentThreadTitle: null,
+          kind: "Notice",
+          since: expect.any(String),
+          text: "The sync is done; all tests pass.",
+          buttons: [],
+        },
+      ]);
+    });
+
+    it("takes the time of the call as the start of the age, and cuts the summary to one line", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      await bb.start();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.UTC(2026, 11, 21, 9, 30));
+
+      await list.addNotice("thr_one", "The sync is done.\nAll tests pass.");
+
+      expect(await list.items()).toMatchObject([
+        { since: "2026-12-21T09:30:00.000Z", text: "The sync is done.…" },
+      ]);
+    });
+
+    it("keeps one notice for each thread: a new notice replaces the old one", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      await bb.start();
+
+      await list.addNotice("thr_one", "First summary");
+      await list.addNotice("thr_one", "Second summary");
+
+      expect((await list.items()).map((item) => item.text)).toEqual(["Second summary"]);
+    });
+
+    it("does not replace an Interrupted notice: the interrupted interaction needs the person more", async () => {
+      const { bb, store, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      store.writeNotice({
+        threadId: "thr_one",
+        cause: "interrupted",
+        text: "npm test",
+        textOpenedAt: 1,
+        moreCount: 1,
+        createdAt: 2,
+      });
+      await bb.start();
+
+      await list.addNotice("thr_one", "The sync is done.");
+
+      expect((await list.items()).map((item) => [item.kind, item.text])).toEqual([
+        ["Interrupted", "npm test  +1 more"],
+      ]);
+    });
+
+    it("puts a notice among the other items, the oldest first, and gives the parent thread", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_parent", title: "Build the list" });
+      bb.addThread({ id: "thr_child", title: "Write the sync", parentId: "thr_parent" });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      bb.open(question(["Older?"], { threadId: "thr_parent", createdAt: Date.UTC(2026, 11, 21, 9) }));
+      vi.setSystemTime(Date.UTC(2026, 11, 21, 10));
+      await bb.start();
+      await list.addNotice("thr_child", "The sync is done.");
+      bb.open(question(["Newer?"], { threadId: "thr_parent", createdAt: Date.UTC(2026, 11, 21, 11) }));
+      await bb.changeThread("thr_parent");
+
+      expect((await list.items()).map((item) => [item.kind, item.text, item.parentThreadTitle])).toEqual([
+        ["Question", "Older?", null],
+        ["Notice", "The sync is done.", "Build the list"],
+        ["Question", "Newer?", null],
+      ]);
+    });
+
+    it("calls the listeners with the new items when it adds a notice", async () => {
+      const { bb, list } = setup();
+      bb.addThread({ id: "thr_one" });
+      await bb.start();
+      // The list already read the names of the thread.
+      await bb.changeThread("thr_one");
+      const calls: string[][] = [];
+      list.onChange((items) => calls.push(items.map((item) => item.kind)));
+
+      await list.addNotice("thr_one", "The sync is done.");
+
+      expect(calls).toEqual([["Notice"]]);
+    });
+
+    describe("when a notice leaves", () => {
+      async function withNotice() {
+        const parts = setup();
+        parts.bb.addThread({ id: "thr_one" });
+        parts.bb.addThread({ id: "thr_two" });
+        await parts.bb.start();
+        await parts.list.addNotice("thr_one", "The sync is done.");
+        await parts.list.addNotice("thr_two", "The docs are fixed.");
+        const noticeOf = async (threadId: string) => {
+          const found = (await parts.list.items()).find((item) => item.threadId === threadId);
+          if (!found) throw new Error(`No item for ${threadId}.`);
+          return found;
+        };
+        const texts = async () => (await parts.list.items()).map((item) => item.text);
+        return { ...parts, noticeOf, texts };
+      }
+
+      it("Open removes the notice", async () => {
+        const { list, noticeOf, texts } = await withNotice();
+
+        await list.open((await noticeOf("thr_one")).id);
+
+        expect(await texts()).toEqual(["The docs are fixed."]);
+      });
+
+      it("Clear removes the notice", async () => {
+        const { list, noticeOf, texts } = await withNotice();
+
+        await list.clear((await noticeOf("thr_one")).id);
+
+        expect(await texts()).toEqual(["The docs are fixed."]);
+      });
+
+      it("Clear and Open keep an interaction, and tell no listener", async () => {
+        const { bb, list, texts } = await withNotice();
+        bb.open(question(["Which database?"], { id: "pint_q", threadId: "thr_one", createdAt: 0 }));
+        await bb.changeThread("thr_one");
+        let calls = 0;
+        list.onChange(() => calls++);
+
+        await list.clear("pint_q");
+        await list.open("pint_q");
+        await list.clear("notice:thr_gone");
+
+        expect(await texts()).toEqual([
+          "Which database?",
+          "The sync is done.",
+          "The docs are fixed.",
+        ]);
+        expect(calls).toBe(0);
+      });
+
+      it("a new turn of its thread removes the notice (thread.active)", async () => {
+        const { bb, list, texts } = await withNotice();
+        const calls: string[][] = [];
+        list.onChange((items) => calls.push(items.map((item) => item.text)));
+
+        await bb.startTurn("thr_one");
+
+        expect(await texts()).toEqual(["The docs are fixed."]);
+        expect(calls).toEqual([["The docs are fixed."]]);
+      });
+
+      it("the notice leaves when its thread is deleted", async () => {
+        const { bb, store, texts } = await withNotice();
+
+        bb.deleteThread("thr_one");
+        await bb.changeThread("thr_one");
+
+        expect(await texts()).toEqual(["The docs are fixed."]);
+        expect(store.noticeOf("thr_one")).toBeNull();
+      });
+    });
+
+    it("shows a kept notice again after a restart of the plugin", async () => {
+      const { bb, store, list } = setup();
+      bb.addThread({ id: "thr_one", title: "Add the sync" });
+      await bb.start();
+      await list.addNotice("thr_one", "The sync is done.");
+
+      const afterRestart = createList({ bb, store });
+      await bb.start();
+
+      expect(await afterRestart.items()).toMatchObject([
+        { kind: "Notice", threadTitle: "Add the sync", text: "The sync is done." },
+      ]);
     });
   });
 

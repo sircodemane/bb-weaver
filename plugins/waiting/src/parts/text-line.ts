@@ -46,7 +46,7 @@ function nameAndTitle(name: string, title: string | null): string {
 }
 
 /** The first line of `text`, with "…" when the text goes on after it. */
-function oneLine(text: string): string {
+export function oneLine(text: string): string {
   const trimmed = text.trim();
   const end = trimmed.search(/\r?\n/);
   const line = end === -1 ? trimmed : trimmed.slice(0, end).trimEnd();

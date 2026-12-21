@@ -55,6 +55,7 @@ Then check it:
 bb plugin list           # weaver-waiting@0.1.0  running
 bb waiting list          # the items of the interaction list
 bb waiting list --json   # the same items, as a JSON array
+bb waiting clear <id>    # remove a notice from the list
 ```
 
 A path install runs the plugin from your clone. After a change, run `bb plugin reload weaver-waiting`, or run `bb plugin dev` in the plugin folder to reload at each save.

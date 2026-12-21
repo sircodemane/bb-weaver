@@ -38,6 +38,12 @@ export function ListView({ thisThreadId }: ListViewProps) {
     rpc.call("open", { itemId: item.id }).catch(() => {});
   }
 
+  // The notice leaves with the next list from the server. A failure leaves
+  // the item in the list, where the person sees it.
+  function clear(item: Item) {
+    rpc.call("clear", { itemId: item.id }).catch(() => {});
+  }
+
   // The app gives only the place of the button: the list finds its value.
   async function press(item: Item, buttonNumber: number): Promise<PressResult> {
     try {
@@ -73,6 +79,7 @@ export function ListView({ thisThreadId }: ListViewProps) {
               now={now}
               isExpanded={item.id === expandedId}
               onOpen={open}
+              onClear={clear}
               onToggleExpand={toggleExpand}
               onPress={press}
             />

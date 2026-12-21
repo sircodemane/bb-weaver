@@ -60,6 +60,8 @@ export interface BbEvents {
   start(): Promise<void>;
   /** bb told that the thread changed, or that it has a new interaction. */
   threadChanged(threadId: string): Promise<void>;
+  /** A turn of the thread started from idle, for any cause (`thread.active`). */
+  turnStarted(threadId: string): Promise<void>;
 }
 
 /**
@@ -216,6 +218,8 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
       bb.events.on("experimental_thread.events", ({ thread }) =>
         events.threadChanged(thread.id),
       );
+      // bb sends it when a turn starts from idle, for each cause.
+      bb.events.on("thread.active", ({ thread }) => events.turnStarted(thread.id));
       // A service starts after the factory. It runs the start once, and then
       // stops. If the start throws, bb runs it again with backoff. But during
       // the update of the plugin, bb instead puts the plugin in the status

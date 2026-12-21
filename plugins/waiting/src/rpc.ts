@@ -33,6 +33,10 @@ export const rpcContract = defineRpcContract({
     input: z.object({ itemId: z.string() }).strict(),
     output: z.null(),
   },
+  clear: {
+    input: z.object({ itemId: z.string() }).strict(),
+    output: z.null(),
+  },
   // The app gives only the place of the button. The list finds its value.
   press: {
     input: z.object({ itemId: z.string(), buttonNumber: z.number().int().min(0) }).strict(),
@@ -46,6 +50,12 @@ export function registerRpc(bb: BbPluginApi, list: List): void {
     items: () => list.items(),
     async open({ itemId }) {
       await list.open(itemId);
+      return null;
+    },
+    // A notice that already left is no error: the list the app gets next
+    // shows that it is gone.
+    async clear({ itemId }) {
+      await list.clear(itemId);
       return null;
     },
     press: ({ itemId, buttonNumber }) => list.press(itemId, buttonNumber),

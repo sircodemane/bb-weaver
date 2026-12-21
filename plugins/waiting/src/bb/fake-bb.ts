@@ -45,6 +45,8 @@ export interface FakeBb extends BbAdapter {
   start(): Promise<void>;
   /** bb tells the list that the thread changed. */
   changeThread(threadId: string): Promise<void>;
+  /** A turn of the thread starts from idle: bb sends `thread.active`. */
+  startTurn(threadId: string): Promise<void>;
 }
 
 export function createFakeBb(): FakeBb {
@@ -120,6 +122,7 @@ export function createFakeBb(): FakeBb {
 
     start: () => listening().start(),
     changeThread: (threadId) => listening().threadChanged(threadId),
+    startTurn: (threadId) => listening().turnStarted(threadId),
 
     async threadsWithOpenInteractions() {
       const withOpen = interactions
