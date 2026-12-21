@@ -673,6 +673,87 @@ describe("the interaction list", () => {
     });
   });
 
+  describe("the notice and the next turn, when the plugin starts", () => {
+    const AT_NOTICE = Date.UTC(2026, 11, 21, 9, 30);
+    const MINUTE = 60 * 1000;
+
+    /** The agent makes a notice at AT_NOTICE; then the plugin stops. */
+    async function noticeThenStop() {
+      const parts = setup();
+      parts.bb.addThread({ id: "thr_one" });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      parts.bb.writeTurnStart("thr_one", { createdAt: AT_NOTICE - MINUTE });
+      vi.setSystemTime(AT_NOTICE);
+      await parts.bb.start();
+      await parts.list.addNotice("thr_one", "The sync is done.");
+      const restart = async () => {
+        const afterRestart = createList({ bb: parts.bb, store: parts.store });
+        await parts.bb.start();
+        return (await afterRestart.items()).map((item) => item.text);
+      };
+      return { ...parts, restart };
+    }
+
+    it("removes the notice when a turn of its thread started after the notice", async () => {
+      const { bb, store, restart } = await noticeThenStop();
+
+      bb.writeTurnStart("thr_one", { createdAt: AT_NOTICE + MINUTE });
+
+      expect(await restart()).toEqual([]);
+      expect(store.noticeOf("thr_one")).toBeNull();
+    });
+
+    it("keeps the notice when the last turn of its thread started before the notice", async () => {
+      const { restart } = await noticeThenStop();
+
+      expect(await restart()).toEqual(["The sync is done."]);
+    });
+
+    it("keeps the notice when only a subagent started a turn after it", async () => {
+      const { bb, restart } = await noticeThenStop();
+
+      bb.writeTurnStart("thr_one", {
+        createdAt: AT_NOTICE + MINUTE,
+        parentToolCallId: "call_subagent",
+      });
+
+      expect(await restart()).toEqual(["The sync is done."]);
+    });
+
+    it("removes the notice when a turn started after it, also when turns of a subagent came later", async () => {
+      const { bb, restart } = await noticeThenStop();
+
+      bb.writeTurnStart("thr_one", { createdAt: AT_NOTICE + MINUTE });
+      bb.writeTurnStart("thr_one", {
+        createdAt: AT_NOTICE + 2 * MINUTE,
+        parentToolCallId: "call_subagent",
+      });
+
+      expect(await restart()).toEqual([]);
+    });
+
+    it("compares times, not seq: a turn after an edit of a sent message uses a seq again", async () => {
+      const { bb, restart } = await noticeThenStop();
+      // The notice came after the turn with seq 1. The person edits the
+      // message of that turn: bb deletes it, and the new turn has seq 1 again.
+      bb.editMessage("thr_one", 1);
+
+      const seq = bb.writeTurnStart("thr_one", { createdAt: AT_NOTICE + MINUTE });
+
+      expect(seq).toBe(1);
+      expect(await restart()).toEqual([]);
+    });
+
+    it("removes the notice of a thread deleted while the plugin was not loaded (HTTP 404)", async () => {
+      const { bb, store, restart } = await noticeThenStop();
+
+      bb.deleteThread("thr_one");
+
+      expect(await restart()).toEqual([]);
+      expect(store.noticeOf("thr_one")).toBeNull();
+    });
+  });
+
   describe("onChange", () => {
     it("calls the listener with the new items after a change", async () => {
       const { bb, list } = setup();

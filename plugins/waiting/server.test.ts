@@ -24,7 +24,7 @@ interface ThreadRow {
 function createBbState() {
   const threads = new Map<string, ThreadRow>();
   const interactions: BbInteraction[] = [];
-  /** The timeline: rows of `item/started` events, in the order of `seq`. */
+  /** The timeline: rows of `item/started` and `turn/started` events, in the order of `seq`. */
   const events: Array<{ threadId: string; seq: number; createdAt: number; type: string; data: unknown }> = [];
   /** The agent starts a tool call: bb writes an `item/started` event. */
   const startToolCall = (
@@ -50,6 +50,21 @@ function createBbState() {
       },
     });
   };
+  /** A turn starts: bb writes a `turn/started` event. A subagent's turn has a `parentToolCallId`. */
+  const startTurn = (threadId: string, createdAt: number, parentToolCallId?: string) => {
+    events.push({
+      threadId,
+      seq: events.length + 1,
+      createdAt,
+      type: "turn/started",
+      data: {
+        threadId,
+        providerThreadId: "pthr_1",
+        scope: { kind: "thread" },
+        ...(parentToolCallId === undefined ? {} : { parentToolCallId }),
+      },
+    });
+  };
   const projects = new Map([["prj_weaver", { id: "prj_weaver", name: "bb-weaver" }]]);
 
   const notFound = () => Object.assign(new Error("Not found"), { status: 404 });
@@ -70,6 +85,7 @@ function createBbState() {
     threads,
     interactions,
     startToolCall,
+    startTurn,
     timeline,
     sdk: {
       threads: {
@@ -672,6 +688,31 @@ describe("bb waiting list", () => {
       expect(JSON.parse(result.stdout)).toMatchObject([
         { id: noticeId, kind: "Notice", text: "The sync is done." },
       ]);
+    });
+
+    describe("after a reload, it reads the last turn of the thread from the timeline", () => {
+      const AT_NOTICE = Date.UTC(2026, 11, 21, 9, 30);
+
+      async function reloadAfterTurn(parentToolCallId?: string) {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(AT_NOTICE);
+        const { harness, state } = await withNotice();
+        state.startTurn("thr_one", AT_NOTICE + 60_000, parentToolCallId);
+
+        const reloaded = (await harness.lifecycle.reload(plugin)).harness;
+        dispose = () => reloaded.lifecycle.dispose();
+        await reloaded.runService("start-sync").done;
+        const result = await reloaded.behavior.runCli(["list", "--json"]);
+        return (JSON.parse(result.stdout) as Array<{ text: string }>).map((item) => item.text);
+      }
+
+      it("removes the notice when a turn started after it", async () => {
+        expect(await reloadAfterTurn()).toEqual([]);
+      });
+
+      it("keeps the notice when only a subagent started a turn after it", async () => {
+        expect(await reloadAfterTurn("call_subagent")).toEqual(["The sync is done."]);
+      });
     });
 
     it("prints a notice in bb waiting list", async () => {

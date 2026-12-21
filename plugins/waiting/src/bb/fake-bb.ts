@@ -5,6 +5,7 @@ import type {
   BbResolution,
   BbThread,
   BbToolCall,
+  BbTurnStart,
 } from "./bb-adapter.js";
 
 export interface FakeThread {
@@ -23,6 +24,17 @@ export interface FakeBb extends BbAdapter {
   addThread(thread: FakeThread): void;
   /** The agent starts a tool call: bb writes it to the timeline of the thread. */
   startToolCall(threadId: string, toolCall: BbToolCall & { id: string }): void;
+  /**
+   * A turn starts: bb writes a `turn/started` event to the timeline of the
+   * thread, with the next `seq`. It sends no event, as while the plugin is not
+   * loaded. `createdAt` is now by default. Returns the `seq` of the event.
+   */
+  writeTurnStart(threadId: string, options?: TurnStartOptions): number;
+  /**
+   * The person edits a sent message: bb deletes the events of the timeline
+   * from `seq` on. The next events use these `seq` again.
+   */
+  editMessage(threadId: string, seq: number): void;
   /** Opens the interaction in its thread. It sends no event. */
   open(interaction: BbInteraction): void;
   /** Answers the interaction from any surface. It sends no event. */
@@ -45,14 +57,28 @@ export interface FakeBb extends BbAdapter {
   start(): Promise<void>;
   /** bb tells the list that the thread changed. */
   changeThread(threadId: string): Promise<void>;
-  /** A turn of the thread starts from idle: bb sends `thread.active`. */
+  /**
+   * A turn of the thread starts from idle: bb writes its `turn/started`
+   * event, and sends `thread.active`.
+   */
   startTurn(threadId: string): Promise<void>;
+}
+
+export interface TurnStartOptions {
+  createdAt?: number;
+  /** For a turn of a subagent: the tool call that runs it. */
+  parentToolCallId?: string;
 }
 
 export function createFakeBb(): FakeBb {
   const threads = new Map<string, Required<Omit<FakeThread, "parentId">> & FakeThread>();
   const interactions: BbInteraction[] = [];
   const toolCalls = new Map<string, Record<string, BbToolCall>>();
+  /**
+   * The `turn/started` events of each thread, with their `seq`. The list
+   * never sees the `seq`: bb uses it again after an edit of a sent message.
+   */
+  const timelines = new Map<string, (BbTurnStart & { seq: number })[]>();
   let events: BbEvents | undefined;
   let heldRead: Promise<void> | undefined;
   const failingReads = new Set<string>();
@@ -95,6 +121,13 @@ export function createFakeBb(): FakeBb {
     startToolCall(threadId, { id, label, title }) {
       toolCalls.set(threadId, { ...toolCalls.get(threadId), [id]: { label, title } });
     },
+    writeTurnStart,
+    editMessage(threadId, seq) {
+      timelines.set(
+        threadId,
+        (timelines.get(threadId) ?? []).filter((event) => event.seq < seq),
+      );
+    },
     open(interaction) {
       if (!threads.has(interaction.threadId)) {
         throw new Error(`The fake bb has no thread ${interaction.threadId}.`);
@@ -122,7 +155,10 @@ export function createFakeBb(): FakeBb {
 
     start: () => listening().start(),
     changeThread: (threadId) => listening().threadChanged(threadId),
-    startTurn: (threadId) => listening().turnStarted(threadId),
+    startTurn(threadId) {
+      writeTurnStart(threadId);
+      return listening().turnStarted(threadId);
+    },
 
     async threadsWithOpenInteractions() {
       const withOpen = interactions
@@ -137,6 +173,14 @@ export function createFakeBb(): FakeBb {
       const result = readNow(threadId);
       await hold;
       return result;
+    },
+    async *turnStarts(threadId) {
+      // bb finds no thread (HTTP 404): no events.
+      if (!threads.has(threadId)) return;
+      const newestFirst = [...(timelines.get(threadId) ?? [])].sort((a, b) => b.seq - a.seq);
+      for (const { createdAt, parentToolCallId } of newestFirst) {
+        yield { createdAt, parentToolCallId };
+      }
     },
     // bb's rules (design/interaction-list.md, "The interface of the list"):
     // a pending interaction takes the answer; a second, equal answer returns
@@ -166,6 +210,19 @@ export function createFakeBb(): FakeBb {
       events = listener;
     },
   };
+
+  function writeTurnStart(
+    threadId: string,
+    { createdAt = Date.now(), parentToolCallId }: TurnStartOptions = {},
+  ): number {
+    const timeline = timelines.get(threadId) ?? [];
+    const seq = Math.max(0, ...timeline.map((event) => event.seq)) + 1;
+    timelines.set(threadId, [
+      ...timeline,
+      { seq, createdAt, parentToolCallId: parentToolCallId ?? null },
+    ]);
+    return seq;
+  }
 
   function readNow(threadId: string): BbThread | null {
     const thread = threads.get(threadId);

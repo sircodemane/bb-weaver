@@ -1,5 +1,6 @@
 import type { BbAdapter, BbInteraction, BbThread } from "./bb/bb-adapter.js";
 import type { Item } from "./item.js";
+import { turnStartedAfter } from "./last-turn.js";
 import { compare } from "./parts/compare.js";
 import { answerFor, decisionButtons, toolCallOf } from "./parts/approval.js";
 import { kindLabel } from "./parts/kind-label.js";
@@ -131,6 +132,21 @@ export function createList({ bb, store }: ListParts): List {
   }
 
   /**
+   * Removes the notice of the thread when a turn of the thread started after
+   * it. bb does not replay the `thread.active` events that the plugin did not
+   * get while it was not loaded (design/interaction-list.md, "The notice and
+   * the next turn").
+   */
+  async function removeNoticeIfTurnStartedAfter(threadId: string): Promise<void> {
+    const notice = store.noticeOf(threadId);
+    if (notice === null) return;
+    if (!(await turnStartedAfter(bb, threadId, notice.createdAt))) return;
+    // The agent can make a new notice while the list reads bb. It stays.
+    if (store.noticeOf(threadId)?.createdAt !== notice.createdAt) return;
+    removeNoticeOfThread(threadId);
+  }
+
+  /**
    * Removes the notice that the item names. Returns `false` when the item is
    * not a notice of the list, for example an interaction.
    */
@@ -182,7 +198,9 @@ export function createList({ bb, store }: ListParts): List {
       const openThreads = await bb.threadsWithOpenInteractions();
       const failures: unknown[] = [];
       for (const threadId of new Set([...openThreads, ...copyThreads, ...noticeThreads])) {
-        await syncThread(threadId).catch((error: unknown) => failures.push(error));
+        await syncThread(threadId)
+          .then(() => removeNoticeIfTurnStartedAfter(threadId))
+          .catch((error: unknown) => failures.push(error));
       }
       if (failures.length > 0) {
         throw new AggregateError(

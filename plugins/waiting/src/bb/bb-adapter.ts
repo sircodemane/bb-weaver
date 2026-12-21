@@ -54,6 +54,14 @@ export interface BbThread {
   toolCalls: Record<string, BbToolCall>;
 }
 
+/** A `turn/started` event of the timeline of a thread. */
+export interface BbTurnStart {
+  /** When the turn started, in milliseconds since the epoch. */
+  createdAt: number;
+  /** For a turn of a subagent: the tool call that runs it. Otherwise `null`. */
+  parentToolCallId: string | null;
+}
+
 /** The events that the bb adapter gives to the list. */
 export interface BbEvents {
   /** The plugin started. */
@@ -78,6 +86,13 @@ export interface BbAdapter {
   /** The thread, or `null` when bb finds no thread (HTTP 404). */
   readThread(threadId: string): Promise<BbThread | null>;
   /**
+   * The `turn/started` events of the thread (`threads.events.list`), the
+   * newest first, also the turns of subagents. It reads the timeline one page
+   * at a time, only as far as the caller iterates. It gives no events when bb
+   * finds no thread (HTTP 404).
+   */
+  turnStarts(threadId: string): AsyncIterable<BbTurnStart>;
+  /**
    * Answers an interaction of an agent (`interactions.resolve`). Throws when
    * bb refuses the answer, for example HTTP 409 for a different answer.
    */
@@ -85,6 +100,11 @@ export interface BbAdapter {
   /** Gives the events of bb to the list. The list calls it once. */
   listen(events: BbEvents): void;
 }
+
+/** A type of the events of the timeline, as `threads.events.list` takes it. */
+type TimelineEventType = NonNullable<
+  Parameters<BbPluginApi["sdk"]["threads"]["events"]["list"]>[0]["types"]
+>[number];
 
 /** The size of a page of `threads.list`. */
 const PAGE_SIZE = 200;
@@ -137,38 +157,57 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
     if (wanted.size === 0) return found;
     const oldestUseful = Math.min(...wanted.values()) - TOOL_CALL_LEAD_MS;
 
-    let beforeSeq: number | undefined;
-    for (let page = 0; page < MAX_TIMELINE_PAGES; page++) {
-      let rows: Awaited<ReturnType<typeof bb.sdk.threads.events.list>>;
-      try {
-        rows = await bb.sdk.threads.events.list({
-          threadId,
-          types: ["item/started"],
-          order: "desc",
-          limit: PAGE_SIZE_EVENTS,
-          ...(beforeSeq === undefined ? {} : { beforeSeq }),
-        });
-      } catch {
-        break;
-      }
-      for (const row of rows) {
-        if (row.type !== "item/started") continue;
-        const item = row.data.item;
-        // The newest event of an item wins.
-        if (!wanted.has(item.id) || item.id in found) continue;
-        const presentation = "presentation" in item ? item.presentation : undefined;
-        if (presentation) {
-          found[item.id] = { label: presentation.label.pending, title: presentation.title ?? null };
+    let pages = 0;
+    try {
+      for await (const rows of timelinePages(threadId, "item/started")) {
+        for (const row of rows) {
+          if (row.type !== "item/started") continue;
+          const item = row.data.item;
+          // The newest event of an item wins.
+          if (!wanted.has(item.id) || item.id in found) continue;
+          const presentation = "presentation" in item ? item.presentation : undefined;
+          if (presentation) {
+            found[item.id] = {
+              label: presentation.label.pending,
+              title: presentation.title ?? null,
+            };
+          }
+          // An item with no presentation is found too: the text uses its fallback.
+          wanted.delete(item.id);
         }
-        // An item with no presentation is found too: the text uses its fallback.
-        wanted.delete(item.id);
+        pages += 1;
+        if (wanted.size === 0 || pages >= MAX_TIMELINE_PAGES) break;
+        const last = rows.at(-1);
+        if (last && last.createdAt < oldestUseful) break;
       }
-      const last = rows.at(-1);
-      if (wanted.size === 0 || !last || rows.length < PAGE_SIZE_EVENTS) break;
-      if (last.createdAt < oldestUseful) break;
-      beforeSeq = last.seq;
+    } catch {
+      // bb failed to read the timeline: keep the tool calls found until then.
     }
     return found;
+  }
+
+  /**
+   * The events of one type in the timeline of the thread
+   * (`threads.events.list`), the newest first, one page at a time. It reads
+   * the next page only when the caller asks for it, and stops at the start
+   * of the timeline. Each page has at least one event.
+   */
+  async function* timelinePages(threadId: string, type: TimelineEventType) {
+    let beforeSeq: number | undefined;
+    for (;;) {
+      const rows = await bb.sdk.threads.events.list({
+        threadId,
+        types: [type],
+        order: "desc",
+        limit: PAGE_SIZE_EVENTS,
+        ...(beforeSeq === undefined ? {} : { beforeSeq }),
+      });
+      const last = rows.at(-1);
+      if (!last) return;
+      yield rows;
+      if (rows.length < PAGE_SIZE_EVENTS) return;
+      beforeSeq = last.seq;
+    }
   }
 
   return {
@@ -205,6 +244,21 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
       } catch (error) {
         // A deleted thread, or a thread of a deleted project.
         if (isNotFound(error)) return null;
+        throw error;
+      }
+    },
+
+    async *turnStarts(threadId) {
+      try {
+        for await (const rows of timelinePages(threadId, "turn/started")) {
+          for (const row of rows) {
+            if (row.type !== "turn/started") continue;
+            yield { createdAt: row.createdAt, parentToolCallId: row.data.parentToolCallId ?? null };
+          }
+        }
+      } catch (error) {
+        // A deleted thread has no turns.
+        if (isNotFound(error)) return;
         throw error;
       }
     },
