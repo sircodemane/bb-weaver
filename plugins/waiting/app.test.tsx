@@ -4,6 +4,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { ComponentType } from "react";
 import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { InsideList } from "./src/app/inside-list.js";
 import { LIST_CHANNEL } from "./src/channel.js";
 import type { Item } from "./src/item.js";
 
@@ -117,6 +118,97 @@ describe("the page Waiting for you", () => {
         input: { itemId: "pint_q" },
       }),
     );
+  });
+});
+
+describe("Expand on an item of the list Waiting for you", () => {
+  /** The chat of a thread, as bb draws it in an expanded item. */
+  const chats = (slot: { queryAllByTestId(id: string): HTMLElement[] }) =>
+    slot.queryAllByTestId("bb-thread-chat").map((chat) => chat.dataset.threadId);
+
+  it("shows bb's chat of the thread of the item, inside the item", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      { rpc: { items: () => [item({ threadId: "thr_one", threadTitle: "Add the sync" })] } },
+    );
+
+    const expand = await slot.findByRole("button", { name: "Expand Add the sync" });
+    expect(chats(slot)).toEqual([]);
+    expand.click();
+
+    await vi.waitFor(() => expect(chats(slot)).toEqual(["thr_one"]));
+    const [only] = slot.getAllByRole("listitem");
+    expect(only?.querySelector("[data-testid=bb-thread-chat]")).toBeTruthy();
+    expect(expand.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("expands one item at a time: expanding an item closes the expanded item", async () => {
+    const slot = renderSlot(
+      page(),
+      { subPath: "" },
+      {
+        rpc: {
+          items: () => [
+            item({ id: "pint_q", threadId: "thr_one", threadTitle: "Add the sync" }),
+            item({ id: "pint_c", threadId: "thr_two", threadTitle: "Fix the docs" }),
+          ],
+        },
+      },
+    );
+
+    (await slot.findByRole("button", { name: "Expand Add the sync" })).click();
+    await vi.waitFor(() => expect(chats(slot)).toEqual(["thr_one"]));
+    slot.getByRole("button", { name: "Expand Fix the docs" }).click();
+
+    await vi.waitFor(() => expect(chats(slot)).toEqual(["thr_two"]));
+    expect(
+      slot.getByRole("button", { name: "Expand Add the sync" }).getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("closes the expanded item at a second click", async () => {
+    const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => [item()] } });
+
+    const expand = await slot.findByRole("button", { name: "Expand Add the sync" });
+    expand.click();
+    await vi.waitFor(() => expect(chats(slot)).toEqual(["thr_one"]));
+    expand.click();
+
+    await vi.waitFor(() => expect(chats(slot)).toEqual([]));
+  });
+
+  it("closes the expanded item when the item leaves the list", async () => {
+    const answered = item({ id: "pint_q", threadId: "thr_one", threadTitle: "Add the sync" });
+    const slot = renderSlot(page(), { subPath: "" }, { rpc: { items: () => [answered] } });
+    (await slot.findByRole("button", { name: "Expand Add the sync" })).click();
+    await vi.waitFor(() => expect(chats(slot)).toEqual(["thr_one"]));
+
+    await slot.behavior.emitRealtime(LIST_CHANNEL, []);
+    expect(chats(slot)).toEqual([]);
+    // The item does not open again if bb sends it back later.
+    await slot.behavior.emitRealtime(LIST_CHANNEL, [answered]);
+
+    expect(chats(slot)).toEqual([]);
+  });
+
+  it("does not expand an item of the thread on the screen, which already shows its forms", async () => {
+    const slot = renderSlot(
+      tab(),
+      { threadId: "thr_here", environment: null, params: null },
+      {
+        rpc: {
+          items: () => [
+            item({ id: "pint_here", threadId: "thr_here", threadTitle: "This one" }),
+            item({ id: "pint_other", threadId: "thr_other", threadTitle: "Another one" }),
+          ],
+        },
+      },
+    );
+
+    expect(await slot.findByRole("button", { name: "Expand Another one" })).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Expand This one" })).toBeNull();
+    expect(slot.getByRole("button", { name: "Open This one" })).toBeTruthy();
   });
 });
 
@@ -353,5 +445,88 @@ describe("the row Waiting for you in the context row above the message box", () 
     expect(slot.inspection.experimental_panelCalls).toMatchObject([
       { method: "openTab", options: { tab: { id: "waiting" }, title: "Waiting for you" } },
     ]);
+  });
+});
+
+describe("the row Waiting for you in the expanded chat of an item", () => {
+  // bb draws the context row also in the chat of an expanded item, in the same
+  // React tree. There the item view puts the context InsideList around it.
+  const items = () => [item(), item({ id: "pint_c" })];
+
+  it("is hidden in the context row", async () => {
+    const useVisible = row().banner?.useVisible;
+    if (!useVisible) throw new Error("The banner has no useVisible.");
+    function Visible({ where }: { where: string }) {
+      return <output aria-label={where}>{String(useVisible?.(threadProps))}</output>;
+    }
+    function VisibleOnTheThreadAndInsideTheList() {
+      return (
+        <>
+          <Visible where="on the thread screen" />
+          <InsideList>
+            <Visible where="inside the list" />
+          </InsideList>
+        </>
+      );
+    }
+
+    const slot = renderSlot(
+      { component: VisibleOnTheThreadAndInsideTheList },
+      {},
+      { rpc: { items } },
+    );
+    // The list has arrived: the row shows on the thread screen.
+    await vi.waitFor(() =>
+      expect(slot.getByRole("status", { name: "on the thread screen" }).textContent).toBe("true"),
+    );
+
+    expect(slot.getByRole("status", { name: "inside the list" }).textContent).toBe("false");
+  });
+
+  it("draws nothing in the context row, nor in the card", async () => {
+    const banner = row().banner;
+    const card = row().card;
+    if (!banner || card?.kind !== "row") throw new Error("The item has no banner or card row.");
+    const Summary = banner.summary;
+    const CardRow = card.component;
+    function Rows() {
+      return (
+        <>
+          <Summary
+            {...threadProps}
+            segments={[]}
+            isExpanded={false}
+            onToggle={() => {}}
+            toggleRef={() => {}}
+            collapseRef={() => {}}
+          />
+          <CardRow {...threadProps} />
+        </>
+      );
+    }
+    function RowsOnTheThreadAndInsideTheList() {
+      return (
+        <>
+          <section aria-label="on the thread screen">
+            <Rows />
+          </section>
+          <section aria-label="inside the list">
+            <InsideList>
+              <Rows />
+            </InsideList>
+          </section>
+        </>
+      );
+    }
+
+    const slot = renderSlot({ component: RowsOnTheThreadAndInsideTheList }, {}, { rpc: { items } });
+    // The list has arrived: both rows show on the thread screen.
+    await vi.waitFor(() =>
+      expect(
+        slot.getByRole("region", { name: "on the thread screen" }).querySelectorAll("button"),
+      ).toHaveLength(2),
+    );
+
+    expect(slot.getByRole("region", { name: "inside the list" }).textContent).toBe("");
   });
 });

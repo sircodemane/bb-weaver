@@ -1,4 +1,5 @@
 import { useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
+import { useState } from "react";
 import type { Item } from "../item.js";
 import type { rpcContract } from "../rpc.js";
 import { ItemView } from "./item-view.js";
@@ -20,12 +21,27 @@ export function ListView({ thisThreadId }: ListViewProps) {
   const now = useNow();
   const navigate = useBbNavigate();
   const rpc = useRpc<typeof rpcContract>();
+  // One item at a time is expanded (design/interaction-list.md, "Expand").
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // A second click closes the expanded item: a choice of the build, in gap 03
+  // of the design.
+  function toggleExpand(item: Item) {
+    setExpandedId((current) => (current === item.id ? null : item.id));
+  }
 
   function open(item: Item) {
     navigate.toThread(item.threadId);
     // For a notice, `open` removes it. A failure leaves the item in the list,
     // where the person sees it.
     rpc.call("open", { itemId: item.id }).catch(() => {});
+  }
+
+  // An expanded item closes when the item leaves the list, for example after
+  // the answer (design/interaction-list.md, "Expand"). It stays closed if bb
+  // sends the item back later.
+  if (expandedId !== null && items !== null && !items.some((each) => each.id === expandedId)) {
+    setExpandedId(null);
   }
 
   if (items === null) return null;
@@ -44,7 +60,9 @@ export function ListView({ thisThreadId }: ListViewProps) {
               item={item}
               isThisThread={item.threadId === thisThreadId}
               now={now}
+              isExpanded={item.id === expandedId}
               onOpen={open}
+              onToggleExpand={toggleExpand}
             />
           ))}
         </ul>

@@ -9,6 +9,7 @@ import {
   type ExperimentalThreadContextSegmentProps,
 } from "@get-bb/plugin-sdk/app";
 import { useCount } from "./count.js";
+import { useInsideList } from "./inside-list.js";
 import { ICON, TITLE, WAITING_TAB } from "./names.js";
 
 /**
@@ -33,18 +34,26 @@ function useToggleTab(): () => void {
   };
 }
 
-/** The row shows only when the list has items. bb asks for each thread. */
+/**
+ * The row shows only when the list has items, and never in the expanded chat
+ * of an item (see `InsideList`). bb asks for each thread.
+ */
 export function useRowVisible(_input: ExperimentalThreadContextSegmentInput): boolean {
-  return useCount() > 0;
+  const insideList = useInsideList();
+  const count = useCount();
+  return !insideList && count > 0;
 }
 
 /**
  * The row in the context row above the message box: in a narrow pane, and
  * in a thread that shows inside a panel. bb hides it with `useRowVisible`.
+ * In the expanded chat of an item, it also draws nothing itself.
  */
 export function WaitingBannerRow(_props: ExperimentalThreadContextSegmentProps) {
+  const insideList = useInsideList();
   const count = useCount();
   const toggle = useToggleTab();
+  if (insideList) return null;
   return (
     <button
       type="button"
@@ -58,11 +67,15 @@ export function WaitingBannerRow(_props: ExperimentalThreadContextSegmentProps) 
   );
 }
 
-/** The row in the thread context card, in a wide pane. It does not show when the list is empty. */
+/**
+ * The row in the thread context card, in a wide pane. It does not show when
+ * the list is empty, nor in the expanded chat of an item.
+ */
 export function WaitingCardRow(_props: ExperimentalThreadContextCardProps) {
+  const insideList = useInsideList();
   const count = useCount();
   const toggle = useToggleTab();
-  if (count === 0) return null;
+  if (insideList || count === 0) return null;
   return (
     <ThreadContextCardRow
       icon={ICON}
