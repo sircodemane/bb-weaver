@@ -1,2 +1,4 @@
 CLAUDE.local.md
 docs/agents/
+node_modules/
+dist/

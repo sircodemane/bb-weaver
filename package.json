@@ -1,0 +1,18 @@
+{
+  "name": "bb-weaver",
+  "private": true,
+  "type": "module",
+  "description": "Weaver: a set of bb plugins. Each plugin is a package in plugins/<name>/.",
+  "workspaces": [
+    "plugins/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tests && npm run typecheck --workspaces"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.0"
+  }
+}
