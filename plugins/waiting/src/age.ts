@@ -1,12 +1,24 @@
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const WEEK = 7 * DAY;
+
 /**
- * The age of an item, as the person sees it: how long it has waited, for
- * example "4 min" (design/interaction-list.md, "Fields of an item").
+ * The text of the age of an item: how long it has waited, in the short
+ * format of a relative time that bb uses in its app, rounded down
+ * (design/interaction-list.md, "The text of the age"). bb 0.52.0 does not
+ * give this format to plugins, so this is a copy of the rule.
  *
- * The design gives only minutes. The text for other lengths of time is an
- * open gap (bb-weaver-design, map/gaps/01-the-format-of-the-age.md), so the
- * age stays in minutes until Cody decides.
+ * `since` is the start of the age, as an ISO 8601 time. `locale` is only for
+ * the tests: the date uses the local format of the server by default.
  */
-export function formatAge(since: string, now: number): string {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
-  return `${minutes} min`;
+export function formatAge(since: string, now: number, locale?: string): string {
+  const start = Date.parse(since);
+  const elapsed = Math.max(0, now - start);
+  if (elapsed < MINUTE) return "now";
+  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m`;
+  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h`;
+  if (elapsed < WEEK) return `${Math.floor(elapsed / DAY)}d`;
+  if (elapsed < 5 * WEEK) return `${Math.floor(elapsed / WEEK)}w`;
+  return new Date(start).toLocaleDateString(locale, { month: "short", day: "numeric" });
 }

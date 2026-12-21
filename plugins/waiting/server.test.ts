@@ -276,10 +276,10 @@ describe("bb waiting list", () => {
 
     expect(result.stdout).toBe(
       [
-        "bb-weaver  Fix the docs  124 min",
+        "bb-weaver  Fix the docs  2h",
         "Question       Which database?",
         "",
-        "bb-weaver  Build the list › Write the sync  4 min",
+        "bb-weaver  Build the list › Write the sync  4m",
         "Approval       npm test -- --watch",
       ].join("\n"),
     );
