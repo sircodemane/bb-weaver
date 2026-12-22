@@ -2,6 +2,26 @@
 
 The code of **Weaver**, a set of [bb](https://getbb.app) plugins. Weaver targets bb 0.52.0.
 
+## Install
+
+1. Add the Weaver marketplace to bb:
+
+   ```sh
+   bb marketplace add git:github.com/sircodemane/bb-weaver
+   ```
+
+   If you do not use a terminal: in bb, open Settings → Plugin marketplaces. Type `git:github.com/sircodemane/bb-weaver` in "Marketplace source", then click "Add".
+
+2. In bb, open Extensions → Browse plugins. Install the Weaver plugins that you want.
+
+### Updates
+
+bb checks for new releases by itself. When there is one, the page of the plugin shows "Update".
+
+What changed: <https://github.com/sircodemane/bb-weaver/releases>
+
+If an update fails: the old version keeps running. Click "Retry update" once. If it fails again, open an issue on GitHub with the text that bb shows.
+
 The design of Weaver is in a separate repository, `bb-weaver-design`. This repository builds what the design states.
 
 ## The plugins
