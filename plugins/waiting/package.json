@@ -8,7 +8,7 @@
     "bbPluginSdk": ">=0.6.255"
   },
   "bb": {
-    "name": "Interaction list",
+    "name": "Waiting for you",
     "description": "One list of all interactions and notices of all threads, so you see each thread that waits for you.",
     "branding": {
       "icon": "Hourglass"

@@ -1,6 +1,6 @@
 /**
  * Compares the copy of a thread with the interactions that bb has open now
- * (design/interaction-list.md, "Inside the list").
+ * (design/waiting-list.md, "Inside the list").
  *
  * - `opened`: the open interactions that are not in the copy.
  * - `ended`: the rows of the copy that bb no longer has open.

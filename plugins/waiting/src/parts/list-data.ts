@@ -10,7 +10,7 @@ export interface ListButton {
 
 /**
  * What the list takes from the list data of an input request
- * (design/interaction-list.md, "The seam for other plugins").
+ * (design/waiting-list.md, "The seam for other plugins").
  */
 export interface ListData {
   /** The text line of the item, or `null` for the title of the request. */
@@ -23,7 +23,7 @@ export interface ListData {
 const MAX_BUTTONS = 4;
 
 /**
- * The format of the list data, version 1 (design/interaction-list.md, "The
+ * The format of the list data, version 1 (design/waiting-list.md, "The
  * format of the list data"). Other keys are allowed, and the list ignores
  * them.
  */
@@ -44,15 +44,15 @@ const listDataSchema = z.object({
 
 /**
  * The text and the buttons from the list data, under the key
- * `interactionList` of the data of an input request, or the default
- * (design/interaction-list.md, "The format of the list data"). When one field
+ * `waitingList` of the data of an input request, or the default
+ * (design/waiting-list.md, "The format of the list data"). When one field
  * breaks its rule, the list ignores all of the list data.
  */
 export function readListData(requestData: JsonValue): ListData {
   if (typeof requestData !== "object" || requestData === null || Array.isArray(requestData)) {
     return defaultListData();
   }
-  const parsed = listDataSchema.safeParse(requestData.interactionList);
+  const parsed = listDataSchema.safeParse(requestData.waitingList);
   if (!parsed.success) return defaultListData();
   return {
     text: parsed.data.text ?? null,
@@ -66,7 +66,7 @@ export function readListData(requestData: JsonValue): ListData {
 /**
  * The list data of an interaction. Only a request of a plugin has list data.
  * A provider's plugin-defined request, for example an MCP server's request
- * for input, uses the default (design/interaction-list.md, "The seam for
+ * for input, uses the default (design/waiting-list.md, "The seam for
  * other plugins"), also when its data has the key.
  */
 export function listDataOf(interaction: BbInteraction): ListData {

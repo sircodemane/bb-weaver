@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import type { ExperimentalThreadActionTabProps } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ComponentType } from "react";
 import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -419,6 +421,15 @@ describe("a long text of an approval", () => {
     await slot.findByRole("button", { name: "Open Add the sync" });
 
     expect(slot.queryByRole("button", { name: /Allow|Deny/ })).toBeNull();
+  });
+});
+
+describe("the plugin in Extensions", () => {
+  it("has the name Waiting for you, the same text as the tab and the header of the list", () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "package.json"), "utf8"));
+
+    expect(pkg.bb.name).toBe("Waiting for you");
+    expect(page().title).toBe(pkg.bb.name);
   });
 });
 

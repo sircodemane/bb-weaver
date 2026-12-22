@@ -14,7 +14,7 @@ export interface ListViewProps {
 }
 
 /**
- * The list view (design/interaction-list.md, "The app part"): the header
+ * The list view (design/waiting-list.md, "The app part"): the header
  * with the count of all items, then the items. The list scrolls. It has no
  * filters and no limit.
  */
@@ -23,7 +23,7 @@ export function ListView({ thisThreadId }: ListViewProps) {
   const now = useNow();
   const navigate = useBbNavigate();
   const rpc = useRpc<typeof rpcContract>();
-  // One item at a time is expanded (design/interaction-list.md, "Expand").
+  // One item at a time is expanded (design/waiting-list.md, "Expand").
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   // A second click closes the expanded item.
@@ -55,7 +55,7 @@ export function ListView({ thisThreadId }: ListViewProps) {
   }
 
   // An expanded item closes when the item leaves the list, for example after
-  // the answer (design/interaction-list.md, "Expand"). It stays closed if bb
+  // the answer (design/waiting-list.md, "Expand"). It stays closed if bb
   // sends the item back later.
   if (expandedId !== null && items !== null && !items.some((each) => each.id === expandedId)) {
     setExpandedId(null);
@@ -90,7 +90,7 @@ export function ListView({ thisThreadId }: ListViewProps) {
   );
 }
 
-/** The header of the list: the name and the count (design/interaction-list.md, "A long list"). */
+/** The header of the list: the name and the count (design/waiting-list.md, "A long list"). */
 function headerText(count: number): string {
   return `${TITLE} · ${count}`;
 }

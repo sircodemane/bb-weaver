@@ -21,7 +21,7 @@ function setup() {
   return { bb, store, list };
 }
 
-describe("the interaction list", () => {
+describe("the waiting list", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -220,7 +220,7 @@ describe("the interaction list", () => {
 
   describe("the list data of an input request", () => {
     const listData = {
-      interactionList: {
+      waitingList: {
         version: 1,
         text: "Merge the docs branch into main?",
         buttons: [
@@ -308,8 +308,8 @@ describe("the interaction list", () => {
       "a tool": (options: InteractionOptions) => permissionApproval("WebFetch", options),
     };
 
-    // The values of bb's own approval form (design/interaction-list.md, the
-    // table of `grantedPermissions`).
+    // The values of bb's own approval form (design/waiting-list.md, "The
+    // interface of the list", the table of `grantedPermissions`).
     it.each([
       ["a command", 0, { decision: "allow_once", grantedPermissions: null }],
       ["a command", 1, { decision: "allow_for_session", grantedPermissions: sessionGrant }],

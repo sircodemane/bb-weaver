@@ -21,7 +21,7 @@ const pressResultSchema = z.discriminatedUnion("status", [
 ]) satisfies z.ZodType<PressResult>;
 
 /**
- * The RPC for the app part (design/interaction-list.md, "The other
+ * The RPC for the app part (design/waiting-list.md, "The other
  * adapters"). The app imports only the type of this contract.
  */
 export const rpcContract = defineRpcContract({

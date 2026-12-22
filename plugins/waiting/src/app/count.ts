@@ -3,7 +3,7 @@ import { useList } from "./use-list.js";
 
 /**
  * The count that shows before the person opens the list: the number of
- * items, notices included (design/interaction-list.md, "Where the list
+ * items, notices included (design/waiting-list.md, "Where the list
  * shows"). It is 0 until the first list arrives.
  */
 export function useCount(): number {

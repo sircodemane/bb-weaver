@@ -1,6 +1,6 @@
 /**
  * The labels of the kinds of an item, as the person sees them
- * (design/interaction-list.md, "Items" and "A notice in the list").
+ * (design/waiting-list.md, "Items" and "A notice in the list").
  */
 export const KIND_LABELS = [
   "Approval",
@@ -17,14 +17,14 @@ export type KindLabel = (typeof KIND_LABELS)[number];
 /** The labels of the kinds of a notice. A notice has Open and Clear, not `press`. */
 const NOTICE_KINDS: readonly KindLabel[] = ["Notice", "Interrupted"];
 
-/** The item is a notice: Clear removes it (design/interaction-list.md, "A notice in the list"). */
+/** The item is a notice: Clear removes it (design/waiting-list.md, "A notice in the list"). */
 export function isNotice(item: Pick<Item, "kind">): boolean {
   return NOTICE_KINDS.includes(item.kind);
 }
 
 /**
- * One item of the interaction list: one open interaction, or one notice
- * (design/interaction-list.md, "Fields of an item").
+ * One item of the waiting list: one open interaction, or one notice
+ * (design/waiting-list.md, "Fields of an item").
  */
 export interface Item {
   /** The ID of the item. The callers pass it back to `open`, `clear` and `press`. */

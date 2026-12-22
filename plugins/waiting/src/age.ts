@@ -6,7 +6,7 @@ const WEEK = 7 * DAY;
 /**
  * The text of the age of an item: how long it has waited, in the short
  * format of a relative time that bb uses in its app, rounded down
- * (design/interaction-list.md, "The text of the age"). bb 0.52.0 does not
+ * (design/waiting-list.md, "The text of the age"). bb 0.52.0 does not
  * give this format to plugins, so this is a copy of the rule.
  *
  * `since` is the start of the age, as an ISO 8601 time. `locale` is only for

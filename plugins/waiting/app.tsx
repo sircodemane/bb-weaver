@@ -1,4 +1,4 @@
-// weaver-waiting, the app part (design/interaction-list.md, "Where the list
+// weaver-waiting, the app part (design/waiting-list.md, "Where the list
 // shows" and "The app part"). The entry only registers the parts.
 import {
   definePluginApp,

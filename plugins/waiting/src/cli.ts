@@ -4,16 +4,16 @@ import type { Item } from "./item.js";
 import type { List } from "./list.js";
 
 /**
- * The CLI adapter: the command `bb waiting` (design/interaction-list.md,
+ * The CLI adapter: the command `bb waiting` (design/waiting-list.md,
  * "The other adapters"). It only calls the interface of the list.
  */
 export function waitingCli(list: List) {
   return defineCli({
     name: "waiting",
-    summary: "The interaction list: the interactions and notices that wait for you",
+    summary: "The waiting list: the interactions and notices that wait for you",
     commands: {
       list: cliCommand({
-        summary: "Print all items of the interaction list, the oldest first",
+        summary: "Print all items of the waiting list, the oldest first",
         options: {
           json: { type: "boolean", description: "Print the items as a JSON array" },
         },
@@ -26,7 +26,7 @@ export function waitingCli(list: List) {
         },
       }),
       clear: cliCommand({
-        summary: "Remove a notice from the interaction list",
+        summary: "Remove a notice from the waiting list",
         positionals: [
           { name: "item-id", description: "The ID of the notice, as bb waiting list gives it", required: true },
         ],
@@ -36,7 +36,7 @@ export function waitingCli(list: List) {
         async run(input) {
           const itemId = input.positionals["item-id"];
           if (!(await list.clear(itemId))) {
-            throw new PluginCliError(`No notice in the interaction list has the ID ${itemId}.`, {
+            throw new PluginCliError(`No notice in the waiting list has the ID ${itemId}.`, {
               code: "not_a_notice",
               hint: "Run bb waiting list to see the IDs. Answer an interaction with bb thread interactions.",
             });
@@ -57,7 +57,7 @@ export function waitingCli(list: List) {
 const KIND_WIDTH = 15;
 
 /**
- * Two lines for each item (design/interaction-list.md, "A long list"): the
+ * Two lines for each item (design/waiting-list.md, "A long list"): the
  * project, the thread and the age; then the kind and the text. An empty line
  * separates the items.
  */

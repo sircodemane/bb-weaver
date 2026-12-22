@@ -2,7 +2,7 @@ import type { BbInteraction } from "../bb/bb-adapter.js";
 import type { KindLabel } from "../item.js";
 
 /**
- * The label of the kind of an interaction (design/interaction-list.md, "Items").
+ * The label of the kind of an interaction (design/waiting-list.md, "Items").
  */
 export function kindLabel(interaction: BbInteraction): KindLabel {
   const payload = interaction.payload;

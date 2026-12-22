@@ -14,8 +14,8 @@ import type { NoticeRow, OpenInteractionRow, Store } from "./store/store.js";
 export type PressResult = { status: "done" } | { status: "error"; message: string };
 
 /**
- * The interaction list: the deep module of the plugin
- * (design/interaction-list.md, "The interface of the list"). All rules of the
+ * The waiting list: the deep module of the plugin
+ * (design/waiting-list.md, "The interface of the list"). All rules of the
  * list are inside it. The CLI, the RPC, the tool and the realtime publisher
  * only call this interface.
  */
@@ -97,7 +97,7 @@ export function createList({ bb, store }: ListParts): List {
   const turnSeenAt = new Map<string, number>();
 
   /**
-   * The sync of a thread (design/interaction-list.md, "The sync of a thread").
+   * The sync of a thread (design/waiting-list.md, "The sync of a thread").
    * It waits for the sync before it of the same thread. Otherwise a sync with
    * an older read of bb could finish last, and bring back an item that left.
    */
@@ -134,7 +134,7 @@ export function createList({ bb, store }: ListParts): List {
 
   /**
    * The start of the last turn of the thread that the list knows of, or
-   * `null` (design/interaction-list.md, "The notice and the next turn"). A
+   * `null` (design/waiting-list.md, "The notice and the next turn"). A
    * notice and an end before it are of a turn that the person already went
    * back to.
    *
@@ -160,7 +160,7 @@ export function createList({ bb, store }: ListParts): List {
 
   /**
    * Reads again each row of the copy that is no longer pending
-   * (design/interaction-list.md, "The sync of a thread", step 5): bb returns
+   * (design/waiting-list.md, "The sync of a thread", step 5): bb returns
    * it with its status and its status reason.
    *
    * - `answered`: the rows that bb still has as `resolving`. bb has not sent
@@ -293,7 +293,7 @@ export function createList({ bb, store }: ListParts): List {
   bb.listen({
     // When the plugin starts: each thread with an open interaction, each
     // thread in the copy, and each thread with a notice
-    // (design/interaction-list.md, "When the list syncs").
+    // (design/waiting-list.md, "When the list syncs").
     async start() {
       const copyThreads = store.openInteractions().map((row) => row.threadId);
       const noticeThreads = store.notices().map((row) => row.threadId);
@@ -311,7 +311,7 @@ export function createList({ bb, store }: ListParts): List {
     },
     threadChanged: (threadId) => syncThread(threadId),
     // A new turn of the thread, for any cause, removes its notice
-    // (design/interaction-list.md, "The notice and the next turn").
+    // (design/waiting-list.md, "The notice and the next turn").
     async turnStarted(threadId) {
       turnSeenAt.set(threadId, Date.now());
       removeNoticeOfThread(threadId);
@@ -337,7 +337,7 @@ export function createList({ bb, store }: ListParts): List {
 
   /**
    * Makes the notice of the thread from `make_notice`, or replaces its notice
-   * from `make_notice` (design/interaction-list.md, "The interface of the
+   * from `make_notice` (design/waiting-list.md, "The interface of the
    * list"). An "Interrupted" notice stays: the interrupted interaction needs
    * the person more. Then the list syncs the thread, for its names.
    */
@@ -359,7 +359,7 @@ export function createList({ bb, store }: ListParts): List {
 
   /**
    * Sends the answer of the button to bb, then syncs the thread so the item
-   * leaves at once (design/interaction-list.md, "The interface of the list").
+   * leaves at once (design/waiting-list.md, "The interface of the list").
    * The item stays when bb refuses the answer.
    */
   async function press(itemId: string, buttonNumber: number): Promise<PressResult> {
@@ -413,7 +413,7 @@ function noticeThreadId(itemId: string): string | null {
   return itemId.startsWith(NOTICE_ID_PREFIX) ? itemId.slice(NOTICE_ID_PREFIX.length) : null;
 }
 
-/** The item of a notice (design/interaction-list.md, "A notice in the list"). */
+/** The item of a notice (design/waiting-list.md, "A notice in the list"). */
 function toNoticeItem(row: NoticeRow, threadNames: ThreadNames): Item {
   const more = row.moreCount > 0 ? `  +${row.moreCount} more` : "";
   return {

@@ -5,7 +5,7 @@ import type { Item } from "../item.js";
 import type { rpcContract } from "../rpc.js";
 
 /**
- * Gives the items to the views (design/interaction-list.md, "The app part").
+ * Gives the items to the views (design/waiting-list.md, "The app part").
  * It reads the items with the RPC `items` when it mounts, and again after a
  * reconnect: bb does not keep a signal that it sent while the window was
  * disconnected. Between these, it takes each list from the realtime channel.

@@ -8,7 +8,7 @@ The design of Weaver is in a separate repository, `bb-weaver-design`. This repos
 
 | Plugin ID | Folder | What it adds |
 |---|---|---|
-| `weaver-waiting` | [`plugins/waiting/`](plugins/waiting/) | The interaction list: one list of all interactions and notices of all threads. Command: `bb waiting`. |
+| `weaver-waiting` | [`plugins/waiting/`](plugins/waiting/) | The waiting list: one list of all interactions and notices of all threads. Command: `bb waiting`. |
 
 ## The layout
 
@@ -53,7 +53,7 @@ Then check it:
 
 ```sh
 bb plugin list           # weaver-waiting@0.1.0  running
-bb waiting list          # the items of the interaction list
+bb waiting list          # the items of the waiting list
 bb waiting list --json   # the same items, as a JSON array
 bb waiting clear <id>    # remove a notice from the list
 ```

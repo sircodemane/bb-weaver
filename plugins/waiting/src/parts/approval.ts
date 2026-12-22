@@ -8,7 +8,7 @@ import type {
 
 /**
  * The parts of an approval that the item uses: its decision buttons, the
- * answer of each button, and its tool call (design/interaction-list.md,
+ * answer of each button, and its tool call (design/waiting-list.md,
  * "Actions on each item" and "The interface of the list").
  */
 
@@ -54,7 +54,8 @@ export function decisionButtons(interaction: BbInteraction): DecisionButton[] {
 /**
  * The `grantedPermissions` that bb's own approval form sends for the
  * decision, so that a decision in the list grants the same
- * (design/interaction-list.md, the table of `grantedPermissions`):
+ * (design/waiting-list.md, "The interface of the list", the table of
+ * `grantedPermissions`):
  *
  * - a command or a file change: `null` for `allow_once`, its `sessionGrant`
  *   for `allow_for_session`;
@@ -96,7 +97,7 @@ export function resolutionFor(
 /**
  * The tool call that a `permission_grant` or `file_change` approval names
  * (`subject.itemId`), from the tool calls that bb found. `undefined` for the
- * other kinds, and when bb did not find it (design/interaction-list.md, "The
+ * other kinds, and when bb did not find it (design/waiting-list.md, "The
  * tool call of an approval").
  */
 export function toolCallOf(

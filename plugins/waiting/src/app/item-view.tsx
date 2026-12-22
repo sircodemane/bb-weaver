@@ -22,7 +22,7 @@ export interface ItemViewProps {
 }
 
 /**
- * One item, on two lines (design/interaction-list.md, "A long list"): the
+ * One item, on two lines (design/waiting-list.md, "A long list"): the
  * project, the thread and the age; then the kind and the text. An expanded
  * item also shows bb's chat of its thread ("Expand"). An approval also has
  * its decision buttons, and an input request with list data has the buttons
@@ -56,7 +56,7 @@ export function ItemView({
     ? `${item.parentThreadTitle} › ${item.threadTitle}`
     : item.threadTitle;
   // An item of the thread on the screen does not expand: that thread already
-  // shows its forms (design/interaction-list.md, "Expand").
+  // shows its forms (design/waiting-list.md, "Expand").
   const canExpand = !isThisThread;
   // A second click on the button closes the expanded item ("Expand").
   const expandText = isExpanded ? "Collapse" : "Expand";
@@ -106,7 +106,7 @@ export function ItemView({
             </button>
           ))}
           {/* A notice has Clear, which calls `clear`, not `press`
-              (design/interaction-list.md, "A notice in the list"). */}
+              (design/waiting-list.md, "A notice in the list"). */}
           {isNotice(item) ? (
             <button
               type="button"

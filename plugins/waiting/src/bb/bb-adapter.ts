@@ -27,7 +27,7 @@ export type BbDecision = Extract<
 >["availableDecisions"][number];
 
 /**
- * bb's presentation of a tool call of the timeline (design/interaction-list.md,
+ * bb's presentation of a tool call of the timeline (design/waiting-list.md,
  * "The tool call of an approval"): its label while it waits ("Writing file")
  * and its one-line title (the file path), or `null` when bb gives none.
  */
@@ -74,7 +74,7 @@ export interface BbEvents {
 
 /**
  * The seam between the list and bb: the reads, the answers and the events
- * that the list needs from bb (design/interaction-list.md, "Inside the list").
+ * that the list needs from bb (design/waiting-list.md, "Inside the list").
  * A change of a bb route changes only the adapters of this seam.
  */
 export interface BbAdapter {
@@ -148,7 +148,7 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
 
   /**
    * The tool calls that the `permission_grant` and `file_change` approvals of
-   * the thread name (design/interaction-list.md, "The tool call of an
+   * the thread name (design/waiting-list.md, "The tool call of an
    * approval"). It reads the `item/started` events of the timeline, the
    * newest first, one page at a time. It stops when it found each tool call,
    * at the start of the timeline, or at events much older than the oldest

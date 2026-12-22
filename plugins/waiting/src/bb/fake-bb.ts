@@ -215,7 +215,7 @@ export function createFakeBb(): FakeBb {
         yield { createdAt, parentToolCallId };
       }
     },
-    // bb's rules (design/interaction-list.md, "The interface of the list"):
+    // bb's rules (design/waiting-list.md, "The interface of the list"):
     // a pending interaction takes the answer; a second, equal answer returns
     // it; a different answer gets HTTP 409.
     async resolve(threadId, interactionId, resolution) {

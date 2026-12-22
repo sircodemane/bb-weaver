@@ -625,7 +625,7 @@ describe("bb waiting list", () => {
 
       const { description } = makeNotice(harness);
 
-      expect(description).toMatch(/interaction list/);
+      expect(description).toMatch(/waiting list/);
       expect(description).toMatch(/finished a task/);
       expect(description).toMatch(/short chat reply/);
       expect(description).toMatch(/ask .*question/);
@@ -654,7 +654,7 @@ describe("bb waiting list", () => {
         { threadId: "thr_one" },
       );
 
-      expect(result).toEqual(expect.any(String));
+      expect(result).toMatch(/waiting list/);
       // The tool opens no form: a form would detach the call, and bb would
       // start a new turn with its result.
       expect(harness.inspection.pendingInteractions).toEqual([]);

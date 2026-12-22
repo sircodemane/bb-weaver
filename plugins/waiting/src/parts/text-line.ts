@@ -3,7 +3,7 @@ import { listDataOf } from "./list-data.js";
 
 /**
  * The one text line of the item of an interaction
- * (design/interaction-list.md, "Fields of an item"). `toolCall` is the tool
+ * (design/waiting-list.md, "Fields of an item"). `toolCall` is the tool
  * call of a `permission_grant` or `file_change` approval, when the list found
  * it in the timeline ("The tool call of an approval").
  */

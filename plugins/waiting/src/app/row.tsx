@@ -15,7 +15,7 @@ import { ICON, TITLE, WAITING_TAB } from "./names.js";
 /**
  * A click on the row opens the list in the side panel of the thread, in the
  * tab "Waiting for you". A second click closes the tab
- * (design/interaction-list.md, "On a thread screen").
+ * (design/waiting-list.md, "On a thread screen").
  */
 function useToggleTab(): () => void {
   const panel = experimental_useAppPanel();

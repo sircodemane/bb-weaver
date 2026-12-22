@@ -8,7 +8,7 @@ export type EndGroup = "leaves" | "interrupted";
 
 /**
  * The ends of an interaction of an agent where the item leaves:
- * the person or the asker ended it (design/interaction-list.md, "When bb ends
+ * the person or the asker ended it (design/waiting-list.md, "When bb ends
  * an interaction"). bb keeps a text in English for most ends, and can change
  * it in a new version. So the list knows only these, and matches them
  * exactly. Each other end makes an "Interrupted" notice.
@@ -20,7 +20,7 @@ const ENDS_WHERE_THE_ITEM_LEAVES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Sorts the end of an interaction by its origin (design/interaction-list.md,
+ * Sorts the end of an interaction by its origin (design/waiting-list.md,
  * "When bb ends an interaction"). `interaction` is the interaction as bb
  * reads it again after its end, or `null` when bb finds none (HTTP 404: the
  * thread was deleted). The list does not ask for an answer that bb still

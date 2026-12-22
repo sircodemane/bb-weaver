@@ -17,17 +17,17 @@ export interface OpenInteractionRow {
    * The person answered, and bb has the status `resolving`: bb has not sent
    * the answer to the agent yet. The list does not show the row. It reads the
    * interaction again at each sync of its thread, until bb ends it
-   * (design/interaction-list.md, "What the list keeps").
+   * (design/waiting-list.md, "What the list keeps").
    */
   answered: boolean;
 }
 
-/** What made a notice (design/interaction-list.md, "Notices"). */
+/** What made a notice (design/waiting-list.md, "Notices"). */
 export type NoticeCause = "agent" | "interrupted";
 
 /**
  * One row of the `notices` table: the one notice of a thread
- * (design/interaction-list.md, "The storage").
+ * (design/waiting-list.md, "The storage").
  */
 export interface NoticeRow {
   threadId: string;
@@ -43,7 +43,7 @@ export interface NoticeRow {
 }
 
 /**
- * The seam between the list and its storage (design/interaction-list.md,
+ * The seam between the list and its storage (design/waiting-list.md,
  * "The storage"). The list keeps its notices and its copy of the open
  * interactions here. Each later ticket adds the reads and writes of the
  * table that it needs.

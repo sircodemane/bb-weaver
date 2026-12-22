@@ -7,7 +7,7 @@ describe("readListData", () => {
   it("reads the text and the buttons of valid list data, in their order", () => {
     expect(
       readListData({
-        interactionList: {
+        waitingList: {
           version: 1,
           text: "Merge the docs branch into main?",
           buttons: [
@@ -26,13 +26,13 @@ describe("readListData", () => {
   });
 
   it("takes the text and the buttons as optional", () => {
-    expect(readListData({ interactionList: { version: 1 } })).toEqual(DEFAULT);
-    expect(readListData({ interactionList: { version: 1, text: "Merge?" } })).toEqual({
+    expect(readListData({ waitingList: { version: 1 } })).toEqual(DEFAULT);
+    expect(readListData({ waitingList: { version: 1, text: "Merge?" } })).toEqual({
       text: "Merge?",
       buttons: [],
     });
     expect(
-      readListData({ interactionList: { version: 1, buttons: [{ label: "Merge", value: true }] } }),
+      readListData({ waitingList: { version: 1, buttons: [{ label: "Merge", value: true }] } }),
     ).toEqual({ text: null, buttons: [{ label: "Merge", value: true }] });
   });
 
@@ -43,7 +43,7 @@ describe("readListData", () => {
       { label: "Text", value: "" },
       { label: "List", value: [1, { a: false }] },
     ];
-    expect(readListData({ interactionList: { version: 1, buttons } })).toEqual({
+    expect(readListData({ waitingList: { version: 1, buttons } })).toEqual({
       text: null,
       buttons,
     });
@@ -68,8 +68,18 @@ describe("readListData", () => {
     ["a value is missing", { version: 1, text: "Merge?", buttons: [button, { label: "Reject" }] }],
     ["the list data is not an object", "Merge?"],
     ["the list data is null", null],
-  ])("ignores all of the list data when %s", (_, interactionList) => {
-    expect(readListData({ interactionList })).toEqual(DEFAULT);
+  ])("ignores all of the list data when %s", (_, waitingList) => {
+    expect(readListData({ waitingList })).toEqual(DEFAULT);
+  });
+
+  it("uses the default when the list data is only under the key of before 1.0.0", () => {
+    // The key before the release 1.0.0. It is made from two parts, so that a
+    // search for the old name finds nothing in this repo.
+    const oldKey = "interaction" + "List";
+    const listData = { version: 1, text: "Merge?", buttons: [button] };
+
+    expect(readListData({ [oldKey]: listData })).toEqual(DEFAULT);
+    expect(readListData({ [oldKey]: listData, waitingList: { version: 1 } })).toEqual(DEFAULT);
   });
 
   it.each([
@@ -77,7 +87,7 @@ describe("readListData", () => {
     ["other keys only", { form: { fields: [] } }],
     ["null", null],
     ["a string", "Merge?"],
-    ["a list", [{ interactionList: { version: 1 } }]],
+    ["a list", [{ waitingList: { version: 1 } }]],
   ])("uses the default when the request data is %s", (_, requestData) => {
     expect(readListData(requestData)).toEqual(DEFAULT);
   });

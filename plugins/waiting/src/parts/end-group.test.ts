@@ -17,7 +17,7 @@ function ended(
   return { ...interaction, status, statusReason, resolvedAt: Date.UTC(2026, 11, 21) };
 }
 
-// The texts of bb 0.52.0 (design/interaction-list.md, "When bb ends an interaction").
+// The texts of bb 0.52.0 (design/waiting-list.md, "When bb ends an interaction").
 const INTERRUPTED_TEXTS = [
   "Thread stopped because the machine was removed",
   "Host daemon restarted while awaiting user interaction",

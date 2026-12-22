@@ -15,7 +15,7 @@ export interface InterruptedEnd {
 
 /**
  * The notice of the thread after bb interrupted the interactions `ended`
- * (design/interaction-list.md, "An "Interrupted" notice"). A thread has at
+ * (design/waiting-list.md, "An "Interrupted" notice"). A thread has at
  * most one notice:
  *
  * - The text is the text line of the interaction that opened first, and the

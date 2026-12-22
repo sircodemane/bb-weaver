@@ -5,7 +5,7 @@ import { listDataOf } from "./list-data.js";
 
 /**
  * The answer of a button, and the bb call that sends it
- * (design/interaction-list.md, "The interface of the list"): an approval
+ * (design/waiting-list.md, "The interface of the list"): an approval
  * takes `resolve`, an input request with list data takes `respond`.
  */
 export type Answer =
@@ -14,7 +14,7 @@ export type Answer =
 
 /**
  * The labels of the buttons in the item of an interaction, in their order
- * (design/interaction-list.md, "Actions on each item"): the decisions of an
+ * (design/waiting-list.md, "Actions on each item"): the decisions of an
  * approval, or the buttons of the list data of an input request. The other
  * kinds have none. The place of a label is the `buttonNumber` of `press`.
  */

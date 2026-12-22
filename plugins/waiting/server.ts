@@ -1,4 +1,4 @@
-// weaver-waiting: the interaction list (design/interaction-list.md in bb-weaver-design).
+// weaver-waiting: the waiting list (design/waiting-list.md in bb-weaver-design).
 //
 // The factory only wires the parts: the real adapters at the two internal
 // seams (bb and storage), the list, and the thin adapters around the list.

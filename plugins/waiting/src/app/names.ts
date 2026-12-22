@@ -12,7 +12,7 @@ export const WAITING_ID = "waiting";
 /**
  * The tab of the list in the side panel of a thread. It is an action tab, so
  * the person can close it: a second click on the row closes it
- * (design/interaction-list.md, "On a thread screen").
+ * (design/waiting-list.md, "On a thread screen").
  */
 export const WAITING_TAB = {
   id: WAITING_ID,

@@ -91,7 +91,7 @@ describe("textLine", () => {
   });
 
   describe("an input request with list data", () => {
-    const withText = (text: JsonValue) => ({ data: { interactionList: { version: 1, text } } });
+    const withText = (text: JsonValue) => ({ data: { waitingList: { version: 1, text } } });
 
     it("is the text of the list data, cut to one line", () => {
       expect(textLine(pluginRequest("Merge?", withText("Merge the docs branch?\nIt has 3 commits."))))
@@ -99,7 +99,7 @@ describe("textLine", () => {
     });
 
     it("is the title when the list data has no text, or is not valid", () => {
-      expect(textLine(pluginRequest("Merge?", { data: { interactionList: { version: 1 } } })))
+      expect(textLine(pluginRequest("Merge?", { data: { waitingList: { version: 1 } } })))
         .toBe("Merge?");
       expect(textLine(pluginRequest("Merge?", withText(42)))).toBe("Merge?");
     });
