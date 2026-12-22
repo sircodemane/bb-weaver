@@ -40,6 +40,14 @@ const bbCategories = [
   "utilities",
 ];
 
+/** The rules of the tags of a marketplace entry (bb 0.52.0, marketplaceEntryV2Schema and TAG_PATTERN). */
+const bbTagPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const bbMaxTagLength = 32;
+const bbMaxTags = 10;
+
+/** The keywords that bb drops from the tags (bb 0.52.0, bb-plugin-authoring, distribution.md). */
+const bbDroppedTags = ["bb-plugin", "bb", "bb-plugins"];
+
 /** The plugin ID that bb makes from a package name (bb 0.52.0, quickstart "Plugin id"). */
 function pluginIdOf(packageName: string): string {
   const lastPart = packageName.split("/").pop() ?? "";
@@ -69,24 +77,27 @@ describe("the plugins of Weaver", () => {
     expect(pluginIdOf(pkg.name).startsWith("bb--")).toBe(false);
   });
 
-  // The marketplace entry copies these fields (design/marketplace.md, "The text of an entry").
-  it.each(folders)("plugins/%s has a marketplace category that bb knows", (folder) => {
-    const pkg = readPackage(folder);
+  // The marketplace entry copies the category and the tags from package.json
+  // (design/marketplace.md, "The text of an entry").
+  describe("the marketplace fields", () => {
+    it.each(folders)("plugins/%s has a marketplace category that bb knows", (folder) => {
+      const pkg = readPackage(folder);
 
-    expect(bbCategories).toContain(pkg.bbMarketplace?.category);
-  });
+      expect(bbCategories).toContain(pkg.bbMarketplace?.category);
+    });
 
-  // keywords holds only the tags: bb drops bb-plugin, bb and bb-plugins from the tags,
-  // and Weaver plugins do not use npm, so they need none of them.
-  it.each(folders)("plugins/%s has marketplace tags that bb accepts", (folder) => {
-    const tags = readPackage(folder).keywords ?? [];
+    // keywords holds only the tags. bb drops each keyword that it uses for npm.
+    // Weaver plugins do not use npm, so such a keyword only uses one of the places for tags.
+    it.each(folders)("plugins/%s has marketplace tags that bb accepts", (folder) => {
+      const tags = readPackage(folder).keywords ?? [];
 
-    expect(tags.length).toBeGreaterThan(0);
-    expect(tags.length).toBeLessThanOrEqual(10);
-    for (const tag of tags) {
-      expect(tag).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-      expect(tag.length).toBeLessThanOrEqual(32);
-      expect(["bb-plugin", "bb", "bb-plugins"]).not.toContain(tag);
-    }
+      expect(tags.length).toBeGreaterThan(0);
+      expect(tags.length).toBeLessThanOrEqual(bbMaxTags);
+      for (const tag of tags) {
+        expect(tag).toMatch(bbTagPattern);
+        expect(tag.length).toBeLessThanOrEqual(bbMaxTagLength);
+        expect(bbDroppedTags).not.toContain(tag);
+      }
+    });
   });
 });
