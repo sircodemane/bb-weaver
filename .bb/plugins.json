@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "name": "weaver",
+  "plugins": [{ "name": "waiting", "source": "./plugins/waiting" }]
+}
