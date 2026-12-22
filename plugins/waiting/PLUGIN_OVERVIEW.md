@@ -50,7 +50,7 @@ A plugin that makes input requests can add list data to each request. With butto
 }}
 ```
 
-`text` and `buttons` are optional. The maximum is four buttons. A click sends the `value` of the button to bb as the answer. When the request has no list data, or the list data is not valid, the item shows the title of the request and has no buttons. It calls no code of the waiting list.
+`text` and `buttons` are optional. The maximum is four buttons. A click sends the `value` of the button to bb as the answer. When the request has no list data, or the list data is not valid, the item shows the title of the request and has no buttons. The plugin calls no code of the waiting list.
 
 ## Requirements
 
