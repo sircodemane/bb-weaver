@@ -52,7 +52,7 @@ bb plugin install git:https://github.com/sircodemane/bb-weaver.git@main --subdir
 Then check it:
 
 ```sh
-bb plugin list           # weaver-waiting@0.1.0  running
+bb plugin list           # weaver-waiting@<version>  running
 bb waiting list          # the items of the waiting list
 bb waiting list --json   # the same items, as a JSON array
 bb waiting clear <id>    # remove a notice from the list

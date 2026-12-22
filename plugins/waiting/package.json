@@ -16,7 +16,7 @@
   },
   "bb": {
     "name": "Waiting for you",
-    "description": "One list of all interactions and notices of all threads, so you see each thread that waits for you.",
+    "description": "See every thread that waits for you, in all your projects, and answer its questions and approvals without leaving your thread.",
     "branding": {
       "icon": "Hourglass"
     },
