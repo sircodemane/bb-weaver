@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "keywords": [
+    "interactions",
+    "notices",
+    "approvals",
+    "threads",
+    "notifications"
+  ],
   "engines": {
     "bb": ">=0.52",
     "bbPluginSdk": ">=0.6.255"
@@ -15,6 +22,9 @@
     },
     "server": "./server.ts",
     "app": "./app.tsx"
+  },
+  "bbMarketplace": {
+    "category": "thread-management"
   },
   "scripts": {
     "typecheck": "tsc -p ."
