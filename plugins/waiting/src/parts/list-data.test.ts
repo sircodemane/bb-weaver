@@ -72,7 +72,7 @@ describe("readListData", () => {
     expect(readListData({ waitingList })).toEqual(DEFAULT);
   });
 
-  it("uses the default when the list data is only under the key of before 1.0.0", () => {
+  it("uses the default when the list data is only under the key from before the release 1.0.0", () => {
     // The key before the release 1.0.0. It is made from two parts, so that a
     // search for the old name finds nothing in this repo.
     const oldKey = "interaction" + "List";
