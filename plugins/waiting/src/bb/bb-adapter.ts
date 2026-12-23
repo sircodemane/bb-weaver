@@ -175,16 +175,18 @@ export function createBbAdapter(bb: BbPluginApi): BbAdapter {
         for (const row of rows) {
           if (row.type !== "item/started") continue;
           const item = row.data.item;
-          // The newest event of an item wins.
-          if (!wanted.has(item.id) || item.id in found) continue;
+          if (!wanted.has(item.id)) continue;
+          // The newest event of an item that has a presentation wins. Skip an
+          // event with no presentation, and continue the search: for a file
+          // change, bb's server writes a second item with the same ID and no
+          // presentation when the approval opens. When no event has a
+          // presentation, the text uses its fallback.
           const presentation = "presentation" in item ? item.presentation : undefined;
-          if (presentation) {
-            found[item.id] = {
-              label: presentation.label.pending,
-              title: presentation.title ?? null,
-            };
-          }
-          // An item with no presentation is found too: the text uses its fallback.
+          if (!presentation) continue;
+          found[item.id] = {
+            label: presentation.label.pending,
+            title: presentation.title ?? null,
+          };
           wanted.delete(item.id);
         }
         pages += 1;

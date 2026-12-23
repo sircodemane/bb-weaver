@@ -26,10 +26,14 @@ function createBbState() {
   const interactions: BbInteraction[] = [];
   /** The timeline: rows of `item/started` and `turn/started` events, in the order of `seq`. */
   const events: Array<{ threadId: string; seq: number; createdAt: number; type: string; data: unknown }> = [];
-  /** The agent starts a tool call: bb writes an `item/started` event. */
+  /**
+   * The agent starts a tool call: bb writes an `item/started` event. When a
+   * file change approval opens, bb's server writes a second item with the
+   * same ID, the type "fileChange" and no presentation.
+   */
   const startToolCall = (
     threadId: string,
-    item: { id: string; label?: string; title?: string },
+    item: { id: string; label?: string; title?: string; type?: "toolCall" | "fileChange" },
   ) => {
     const presentation =
       item.label === undefined
@@ -46,7 +50,10 @@ function createBbState() {
       type: "item/started",
       data: {
         providerThreadId: "pthr_1",
-        item: { id: item.id, type: "toolCall", ...(presentation ? { presentation } : {}) },
+        item:
+          item.type === "fileChange"
+            ? { id: item.id, type: "fileChange", changes: [], status: "pending", approvalStatus: "waiting_for_approval" }
+            : { id: item.id, type: "toolCall", ...(presentation ? { presentation } : {}) },
       },
     });
   };
@@ -274,6 +281,19 @@ describe("bb waiting list", () => {
         "Grep  TODO",
         "Writing file  notes.md",
       ]);
+    });
+
+    it("skips bb's own item of a file change approval, which has no presentation", async () => {
+      const { state, listJson, emit } = await loadPlugin();
+      state.threads.set("thr_one", { id: "thr_one", title: "Add the sync" });
+      // The provider's tool call, then the item that bb's server writes with the same ID.
+      state.startToolCall("thr_one", { id: "call_write", label: "Writing file", title: "notes.md" });
+      state.startToolCall("thr_one", { id: "call_write", type: "fileChange" });
+      state.interactions.push(fileChangeApproval({ threadId: "thr_one", itemId: "call_write" }));
+
+      await emit("interaction.pending", "thr_one");
+
+      expect((await listJson()).map((item) => item.text)).toEqual(["Writing file  notes.md"]);
     });
 
     it("reads earlier pages of the timeline until it finds the tool call", async () => {
