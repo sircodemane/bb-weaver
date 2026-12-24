@@ -1,0 +1,3 @@
+# Private agent instructions that git ignores. bb copies them into each new worktree.
+CLAUDE.local.md
+docs/agents/
